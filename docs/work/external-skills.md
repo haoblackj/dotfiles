@@ -94,6 +94,7 @@ dotfiles の変更を PR にし、リーダーが main へ取り込んだ後に�
 - PR #135 が取り込まれた後、本番の作業コピーを `main`（ec2a718）へ進めた。`chezmoi status` に残ったのは `run_onchange_83` だけで、全体の `chezmoi apply` を流した（端末からの入力（会話 3eac4129、2026-11-28 21:36、発言 485251e4）の依頼）。`external-skills install` は 6 行とも「変わらず」で、apply の後の `chezmoi status` は空だった。
 - `external-skills update` を流した（端末からの入力（会話 3eac4129、2026-11-28 21:39、発言 b9acf415）の依頼。記録は `~/.cache/external-skills-migration/update.log`）。上がったのは yomiyasu（85d7fdf から 1ad18b0）、reverse-engineer-anything（6.9.0 から 6.10.1。MCP の登録 `rea` も 6.10.1 で、環境変数は残った）、プラグイン figure-docs（b901f7e3bc95 から 300c4be875ec）。ほかのスキルとマーケットプレイスのプラグインは最新のままだった。宣言の rea の版の書き換えを PR にした。
 - 同じ実行で、マーケットプレイスを持たないプラグイン（`--plugin-dir` で読む orca-agent-view と、`~/.claude/skills/` から読む 8 つ）にも `claude plugin update` をかけて「失敗」と出し、終了コードが 1 になった。claude は「マーケットプレイスが無いので更新できない」と答えており、更新の対象外の物を失敗に数えている。
+- その欠陥を直した（端末からの入力（会話 3eac4129、2026-11-28 21:43、発言 1fc702ec）の依頼）。`update` は id の `@` の後ろが `claude plugin marketplace list` に載るプラグインだけを更新にかけ、残りは「マーケットプレイスの無いプラグイン N 件は更新の対象外」の 1 行にまとめる。直したスクリプトを本物の `claude` で流し、9 件が対象外になって終了コードは 0 だった。PR #137 にした（PR #136 の上に積んである）。
 
 ## 残っていること
 
