@@ -96,6 +96,7 @@ dotfiles の変更を PR にし、リーダーが main へ取り込んだ後に�
 - 同じ実行で、マーケットプレイスを持たないプラグイン（`--plugin-dir` で読む orca-agent-view と、`~/.claude/skills/` から読む 8 つ）にも `claude plugin update` をかけて「失敗」と出し、終了コードが 1 になった。claude は「マーケットプレイスが無いので更新できない」と答えており、更新の対象外の物を失敗に数えている。
 - その欠陥を直した（端末からの入力（会話 3eac4129、2026-11-28 21:43、発言 1fc702ec）の依頼）。`update` は id の `@` の後ろが `claude plugin marketplace list` に載るプラグインだけを更新にかけ、残りは「マーケットプレイスの無いプラグイン N 件は更新の対象外」の 1 行にまとめる。直したスクリプトを本物の `claude` で流し、9 件が対象外になって終了コードは 0 だった。コードレビュー（設計の前提を崩す指摘なし）の指摘で、プラグインとマーケットプレイスの一覧が読めないときに全部を対象外に数えて黙って 0 で終わる穴も直した。PR #137 にした（PR #136 の上に積んである）。
 - PR #136 と #137 が取り込まれた後、本番の作業コピーの宣言の書き換え（`main` と同じ中身だった）を `git restore` で消し、`main`（62ebc3c）へ進めて `chezmoi apply` を流した（端末からの入力（会話 3eac4129、2026-11-28 21:51、発言 b79c01c2）の依頼）。apply の後の `chezmoi status` は空で、配った `external-skills update` は終了コード 0（マーケットプレイスの 11 件は更新を確かめ、9 件は対象外、スキルは 6 行とも変わらず）だった。
+- 取り込み済みの手元のブランチ 5 つ（haoblackj/external-skills-no-private、fix/root-bats-ignore、chore/rea-6.10.1、fix/plugin-update-skip-local、record/external-skills-after-134）を `git branch -d` で消し、Orca のワークツリー external-skills-no-private を `orca worktree rm` で外した。リモートのブランチは GitHub で消えていた。
 
 ## 残っていること
 
