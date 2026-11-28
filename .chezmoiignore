@@ -6,8 +6,9 @@ CLAUDE.md
 AGENTS.md
 LICENSE
 install.sh
-# クラウドセッション用の配布スクリプトとそのテスト。ホームへは配らない
+# クラウドセッション用の配布スクリプトとクラウド専用ルール。ホームへは配らない
 install-cloud.sh
+cloud-rules
 # リポジトリ直下のテスト（install-cloud.bats、local-paths.bats、pre-commit-config.bats など）。
 # ホームへは配らない。名指しで並べると新しいテストが漏れる（2026-11-28、pre-commit-config.bats）
 *.bats

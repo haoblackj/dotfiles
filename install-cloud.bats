@@ -47,6 +47,14 @@ setup() {
     diff -r "$SRC/dot_claude/output-styles" "$HOME/.claude/output-styles"
 }
 
+@test "cloud-rules/ のクラウド専用ルールを ~/.claude/rules へ追加配置する" {
+    cp -R "$BATS_TEST_DIRNAME/cloud-rules" "$SRC/cloud-rules"
+    run bash "$SCRIPT"
+    [ "$status" -eq 0 ]
+    cmp "$SRC/cloud-rules/cloud-session.md" "$HOME/.claude/rules/cloud-session.md"
+    cmp "$SRC/dot_claude/rules/referent-first.md" "$HOME/.claude/rules/referent-first.md"
+}
+
 @test "hooks と keybindings は写さない" {
     run bash "$SCRIPT"
     [ "$status" -eq 0 ]

@@ -467,7 +467,8 @@ chezmoi は使わない（`.chezmoi.toml.tmpl` が powershell か対話を要し
 
 | 対象 | クラウドへ | 理由 |
 |---|---|---|
-| `dot_claude/CLAUDE.md` / `agents/` / `rules/` / `output-styles/` | 配る | 環境に依存しない。CLAUDE.md の WSL 前提の記述は、冒頭の「クラウドセッションでの読み替え」節で打ち消す |
+| `dot_claude/CLAUDE.md` / `agents/` / `rules/` / `output-styles/` | 配る | 環境に依存しない。WSL 前提の記述は、クラウド専用の `cloud-rules/cloud-session.md` で読み替える |
+| `cloud-rules/cloud-session.md` | 配る（クラウドだけ） | `install-cloud.sh` が `~/.claude/rules/cloud-session.md` へ配置。ローカルの chezmoi は `.chezmoiignore` で除外する |
 | settings.json の `outputStyle` / `language` / `spinnerVerbs` | 配る | 既存の `~/.claude/settings.json` があればキー単位でマージ |
 | settings.json の `effortLevel` | 配らない（手元でも持たない） | ユーザー設定の最上位の `effortLevel` は Opus 5.5 以降のモデルで無視される（公式の settings reference）。モデルの既定値（Opus 5.5 / Sonnet 5.5 は `medium`）に任せる |
 | `.chezmoiexternal.toml` のうち `.claude/` 配下の git-repo external（`book-to-skill`） | 配る | 公開リポジトリなので認証なしで clone できる |
@@ -485,7 +486,7 @@ chezmoi は使わない（`.chezmoi.toml.tmpl` が powershell か対話を要し
 
 - `dot_claude/` に何かを足したら、クラウドへ配るかをこの表で決める。配るなら `install-cloud.sh` の `COPY_ITEMS`（ディレクトリやファイル）か `SETTINGS_KEYS`（settings のキー）に足し、この表と `install-cloud.bats` を合わせる。
 - `COPY_ITEMS` はそのまま写すので、chezmoi の属性つきの名前（`executable_` / `dot_` / `*.tmpl` など）は入れられない。混ざるとスクリプトが警告を出す。
-- `dot_claude/CLAUDE.md` に手元専用の道具（chezmoi / herdr / codex / memory など）を前提にした節を足したら、冒頭の「クラウドセッションでの読み替え」節にも足す。
+- `dot_claude/CLAUDE.md` に手元専用の道具（chezmoi / herdr / codex / memory など）を前提にした節を足したら、`cloud-rules/cloud-session.md` にも読み替えを足す。
 - `.chezmoiexternal.toml` で `.claude/` 配下に足した `type = "git-repo"` の external と、`.claude/hooks/` 配下に足した `type = "file"` の external は自動で配られる（`archive` とそれ以外の `file` は飛ばし、`clone.args` などのオプションは読まない）。
 - クラウドへも配る hook を足すときは、本体を `.claude/hooks/` 配下の file external にし、command を `install-cloud.sh` の `CLOUD_HOOK_COMMANDS` に足す（今は `hooks.Stop` だけを扱う）。非公開のものを `.claude/` 配下の external にしない（認証なしの clone が失敗するうえ、境界を越える）。
 - クラウドへも配りたい第三者の公開スキルは、`dot_claude/external-skills.txt` の `skills` の行の末尾に `cloud` を付ける。clone の失敗や `SKILL.md` が見つからないときは、既存のものを残して飛ばす。
