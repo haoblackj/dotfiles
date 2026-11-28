@@ -77,6 +77,16 @@ for item in "${COPY_ITEMS[@]}"; do
   log "配置: ~/.claude/$item"
 done
 
+# 1b. cloud-rules/ 配下のクラウド専用ルール（ローカルの chezmoi からは配らない）
+if [ -d "$SRC/cloud-rules" ]; then
+  mkdir -p "$HOME/.claude/rules"
+  for rule in "$SRC"/cloud-rules/*.md; do
+    [ -f "$rule" ] || continue
+    cp "$rule" "$HOME/.claude/rules/"
+    log "配置: ~/.claude/rules/$(basename "$rule")（クラウド専用）"
+  done
+fi
+
 # 2. settings.json の一部のキー（既存の settings.json があればマージ）
 src_settings="$SRC/linked/claude/settings.json"
 dst_settings="$HOME/.claude/settings.json"
