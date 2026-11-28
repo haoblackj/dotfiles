@@ -89,7 +89,11 @@ echo "claude $*" >>"$LOG"
 case "$1 $2" in
   "mcp remove") jq 'del(.mcpServers.rea)' "$HOME/.claude.json" >"$HOME/.claude.json.tmp" && mv "$HOME/.claude.json.tmp" "$HOME/.claude.json" ;;
   "mcp add-json") jq --argjson v "$4" '.mcpServers.rea = $v' "$HOME/.claude.json" >"$HOME/.claude.json.tmp" && mv "$HOME/.claude.json.tmp" "$HOME/.claude.json" ;;
-  "plugin list") echo '[{"id":"a@m1","enabled":true},{"id":"b@m2","enabled":false}]' ;;
+  # 本物と同じく、--plugin-dir の物（@inline）と ~/.claude/skills/ の物（@skills-dir）も一覧に出る
+  "plugin list") [ -n "${FAIL_PLUGIN_LIST:-}" ] && exit 1; echo '[{"id":"a@m1","enabled":true},{"id":"b@m2","enabled":false},{"id":"v@inline","scope":"session"},{"id":"w@skills-dir","scope":"user"}]' ;;
+  "plugin marketplace") [ "$3" = list ] && [ -n "${FAIL_MARKET_LIST:-}" ] && exit 1; [ "$3" = list ] && echo '[{"name":"m1","source":"github"},{"name":"m2","source":"github"}]' ;;
+  # 本物はマーケットプレイスの無いプラグインの update を断って失敗で終わる
+  "plugin update") case "$3" in *@inline|*@skills-dir) exit 1 ;; esac ;;
 esac
 exit 0
 EOF
@@ -268,6 +272,34 @@ nogrep() { if grep -q "$@"; then return 1; fi; }
   grep -qx 'claude plugin update b@m2' "$LOG"
   grep -qx 'npx -y skills update imozuru -g -y' "$LOG"
   [[ "$output" == *"imozuru"*"aaaa111"*"bbbb222"* ]]
+}
+
+@test "update: マーケットプレイスの無いプラグインは更新にかけず、失敗に数えない" {
+  fake_claude
+  decl "# 行なし"
+  run_es update
+  [ "$status" -eq 0 ]
+  nogrep -q 'claude plugin update v@inline' "$LOG"
+  nogrep -q 'claude plugin update w@skills-dir' "$LOG"
+  grep -qx 'claude plugin update a@m1' "$LOG"
+  [[ "$output" == *"マーケットプレイスの無いプラグイン 2 件"* ]]
+}
+
+@test "update: マーケットプレイスの一覧が読めなければ失敗にし、プラグインを対象外に数えない" {
+  fake_claude
+  decl "# 行なし"
+  FAIL_MARKET_LIST=1 run_es update
+  [ "$status" -eq 1 ]
+  nogrep -q 'claude plugin update' "$LOG"
+  [[ "$output" != *"対象外"* ]]
+}
+
+@test "update: プラグインの一覧が読めなければ失敗にする" {
+  fake_claude
+  decl "# 行なし"
+  FAIL_PLUGIN_LIST=1 run_es update
+  [ "$status" -eq 1 ]
+  nogrep -q 'claude plugin update' "$LOG"
 }
 
 @test "update: rea の新しい版があれば chezmoi のソースの宣言を書き換え、入れ直し、コミットが要ると出す" {

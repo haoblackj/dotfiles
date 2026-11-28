@@ -16,4 +16,4 @@ tsuzuri skills MaryCache/tsuzuri
 # 名前より先に実体を決める。output style「エクシア（能天使）」が名指しする
 referent-first skills u-ichi/agent-plugins
 herdr herdr herdr
-reverse-engineer-anything rea rea-agents 6.9.0
+reverse-engineer-anything rea rea-agents 6.10.1

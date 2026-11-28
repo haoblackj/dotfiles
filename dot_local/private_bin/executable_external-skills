@@ -273,19 +273,39 @@ each_line() { # サブコマンド
 }
 
 update_plugins() {
-  local id
+  local id out markets ids local_n=0
   have claude || { skip "プラグイン" "claude が無い"; return; }
   if ! claude plugin marketplace update >&2; then
     fail "プラグインの目録" "claude plugin marketplace update が失敗した"
   fi
+  # claude plugin update が扱えるのはマーケットプレイスから入れた物だけ。
+  # --plugin-dir の物（@inline）や ~/.claude/skills/ の物（@skills-dir）は断られるので、
+  # id の @ の後ろが登録済みのマーケットプレイスの物だけを更新にかける
+  # pipefail が無いので、claude の終了コードと jq の終了コードを別々に見る。
+  # 一覧が読めないまま進むと、全部を対象外に数えて黙って 0 で終わる
+  if ! out="$(claude plugin marketplace list --json </dev/null)" ||
+    ! markets="$(jq -r '.[].name' <<<"$out" 2>/dev/null)"; then
+    fail "プラグイン" "claude plugin marketplace list が読めない"
+    return
+  fi
+  if ! out="$(claude plugin list --json </dev/null)" ||
+    ! ids="$(jq -r '.[].id' <<<"$out" 2>/dev/null)"; then
+    fail "プラグイン" "claude plugin list が読めない"
+    return
+  fi
   while read -r id; do
     [ -n "$id" ] || continue
-    if claude plugin update "$id" >&2; then
+    if ! grep -qxF -- "${id##*@}" <<<"$markets"; then
+      local_n=$((local_n + 1))
+      continue
+    fi
+    if claude plugin update "$id" >&2 </dev/null; then
       note "プラグイン $id" "更新を確かめた"
     else
       fail "プラグイン $id" "claude plugin update が失敗した"
     fi
-  done < <(claude plugin list --json 2>/dev/null | jq -r '.[].id' 2>/dev/null)
+  done <<<"$ids"
+  [ "$local_n" -eq 0 ] || note "プラグイン" "マーケットプレイスの無いプラグイン $local_n 件は更新の対象外"
 }
 
 case "${1:-}" in

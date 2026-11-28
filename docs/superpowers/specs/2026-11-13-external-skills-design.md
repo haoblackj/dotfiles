@@ -87,7 +87,7 @@ reverse-engineer-anything rea rea-agents 6.9.0
 `dot_local/bin/executable_external-skills`（配置先は `~/.local/bin/external-skills`、bash）に、二つのサブコマンドを持たせる。
 
 - `external-skills install`：宣言の各行を、宣言どおりの状態にする。入っていなければ入れ、`rea` の版が違えば入れ直す。冪等。
-- `external-skills update`：プラグインのマーケットプレイスの目録を更新し（`claude plugin marketplace update`）、入っている各プラグインを更新する（`claude plugin update <名前>`）。続けて宣言の各行を最新へ上げる。`rea` の版を書き換えたときは、chezmoi のソース側の宣言ファイル（`chezmoi source-path ~/.claude/external-skills.txt` で場所を得る）を書き換え、コミットが要ることを最後に表示する。コミットはしない。
+- `external-skills update`：プラグインのマーケットプレイスの目録を更新し（`claude plugin marketplace update`）、マーケットプレイスから入れた各プラグインを更新する（`claude plugin update <名前>`。id の `@` の後ろが `claude plugin marketplace list` に無いプラグインは、`claude plugin update` が断るので対象外とする）。続けて宣言の各行を最新へ上げる。`rea` の版を書き換えたときは、chezmoi のソース側の宣言ファイル（`chezmoi source-path ~/.claude/external-skills.txt` で場所を得る）を書き換え、コミットが要ることを最後に表示する。コミットはしない。
 - どちらも、最後に何をどの版からどの版へ変えたかを一覧で表示する。
 
 `run_onchange_83_external-skills.sh.tmpl` が `external-skills install` を走らせる。
