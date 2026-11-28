@@ -204,7 +204,7 @@ memory と機密スキル（自作改変分を含む）は private repo `claude-
 実体は `~/.agents/skills/<名前>` に置き、`~/.claude/skills/<名前>` はそこへのリンクになる。
 
 - `run_onchange_83_external-skills.sh.tmpl` が、宣言かスクリプトが変わった apply で `external-skills install` を走らせる。`~/.claude/skills/<名前>` に `~/.agents` 以外の物（実体のディレクトリや claude-private への生きたリンク）があれば触らずに失敗にするので、外してから apply し直す。
-- 最新へ上げるときは `external-skills update` を打つ。プラグインの目録と入っている全プラグインも更新する。`rea` の版を上げたときは chezmoi のソースの宣言を書き換えるので、コミットする。
+- 最新へ上げるときは `external-skills update` を打つ。プラグインの目録と、マーケットプレイスから入れた全プラグインも更新する（`--plugin-dir` や `~/.claude/skills/` から読むプラグインは対象外）。`rea` の版を上げたときは chezmoi のソースの宣言を書き換えるので、コミットする。
 - 同期フックの `migrate_new` は宣言の名前を取り込まない。`ensure_symlinks` は claude-private の中を指して先の無いリンクを消すので、claude-private からスキルを外すと、ほかの機械のリンクも次のセッションの開始で消える。
 - Claude.ai から同期されるスキル（`~/.claude/skills/synced/`）は、`settings.json` の `syncClaudeAiSkills: false` で止めてある。同期フックは `synced` とドットで始まる名前（`.trash`）も取り込まない。
 
