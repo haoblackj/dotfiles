@@ -119,7 +119,13 @@
             }
         }
     ],
-    "ignore_rules": [],
+    "ignore_rules": [
+        {
+            "kind": "Exe",
+            "id": "Maylander.exe",
+            "matching_strategy": "Equals"
+        }
+    ],
     "transparency_ignore_rules": [
         {
             "kind": "Exe",
