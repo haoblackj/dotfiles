@@ -1,0 +1,52 @@
+/* ==========================================================================
+   再利用可能 UI トークン（既定: 夜間低輝度・Horizon Dark 参考）
+   用途ごとの色調整は案件側 CSS で --ui-accent-* 等を上書きする。
+   ========================================================================== */
+
+:root {
+  /* 面（地 → 統合パネル → 浮かせた面 → 操作面） */
+  --ui-bg-ground: #101117;
+  --ui-bg-panel: #171922;
+  --ui-bg-raised: #1E212D;
+  --ui-bg-control: #252938;
+  --ui-bg-control-hover: #2E3346;
+  --ui-bg-seg-empty: #272B39;
+
+  /* 境界線（1px の控えめな構造線） */
+  --ui-line-subtle: #252836;
+  --ui-line-side: #202330;
+  --ui-line-frame: #3A3F52;
+  --ui-line-strong: #4B526B;
+  --ui-line-rule: #303546;
+  --ui-line-tick: #32374A;
+
+  /* 文字（純白 #FFFFFF を使わず暗所での滲みを抑える。全段で WCAG AA 4.5:1 以上を確保） */
+  --ui-ink-hero: #DEE2EC;
+  --ui-ink-primary: #D4D8E4;
+  --ui-ink-secondary: #9096AB;
+  --ui-ink-muted: #7F869D;
+
+  /* 細い差し色（面を塗りつぶさず、構造線や重要数値に絞る） */
+  --ui-accent-primary: #D95B74;
+  --ui-accent-calm: #5AAEA8;
+  --ui-accent-warn: #DDA582;
+  --ui-accent-primary-tint: #221820;
+  --ui-accent-calm-tint: #162427;
+  --ui-accent-warn-tint: #241E1A;
+
+  /* 書体（ローカル書体優先・等幅数字） */
+  --ui-font-sans: "BIZ UDPGothic", "Yu Gothic UI", "Meiryo UI", "Hiragino Sans", sans-serif;
+  --ui-font-display: "Segoe UI Variable", "Segoe UI", "Bahnschrift", "BIZ UDPGothic", sans-serif;
+  --ui-font-num: "Segoe UI Variable", "Bahnschrift", "BIZ UDPGothic", sans-serif;
+  --ui-font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+
+  /* 形状・余白・動き */
+  --ui-radius: 0px;
+  --ui-accent-bar: 3px;
+  --ui-space-xs: 6px;
+  --ui-space-sm: 12px;
+  --ui-space-md: 20px;
+  --ui-space-lg: 32px;
+  --ui-space-xl: 48px;
+  --ui-t-fast: 120ms cubic-bezier(0.2, 0, 0, 1);
+}
