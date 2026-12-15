@@ -25,7 +25,7 @@ command=$(jq -r '.tool_input.command // ""')
 # 説明文に「find -delete でも同じ結果になる」と書いただけで弾かれる（実際に踏んだ）。
 pattern='(^|[;&|(]|&&|\|\|)[[:space:]]*((rm|shred)[[:space:]]|find[[:space:]].*-delete)'
 
-if printf '%s' "$command" | grep -qE "$pattern"; then
+if grep -qE "$pattern" <<< "$command"; then
   cat <<'JSON'
 {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"削除はフックで止めています。消す代わりに `trash-put <path>` で退避してください（間違えても `trash-restore <path>` で戻せます。一覧は `trash-list`）。過去に、cwd を取り違えたまま掃除のつもりで実行し、別の作業の記録ごと消した事故がありました。復元できない削除を残さないための仕組みなので、迂回せず trash-put を使ってください。git rm と rmdir は通ります。"}}
 JSON
