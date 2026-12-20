@@ -40,3 +40,4 @@
 - 削除に `rm` を使わず `trash-put`（復元は `trash-restore`）を使う。破壊的な `git` 操作（`reset --hard`、`push --force`、`clean -f`、`branch -D`、`checkout --`）は実行も提案もしない。
 - `git commit`・`git push`・PR 作成を 1 本のコマンドに連結しない。`gh` 書込は `-R owner/repo` と `--body-file` パスを直書きし、継続中 issue に `closes #N` のクローズ構文を使わない。他者リポジトリへの書き込み・参照（`redirect.github.com` を除く）は行わない。
 - 作業中に本題と無関係なバグを見つけたら、その場で直さず `bug-note` スキルで記録して本題へ戻る。
+- 対象リポジトリに `docs/work/` がある場合、セッションをまたぐ作業や判断が入る作業では着手前に `work-record` スキルに従う。

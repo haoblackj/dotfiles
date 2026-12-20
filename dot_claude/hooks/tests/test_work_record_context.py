@@ -350,6 +350,17 @@ class PromptTest(Base):
         self.commit("x.txt", when=1_800_000_100)
         self.assertEqual(run("prompt", {"cwd": str(self.root)}), "")
 
+    def test_neutral_next_heading_is_extracted(self):
+        d = self.root / "docs" / "work"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "neutral.md").write_text(
+            "---\ntitle: 中立見出し\nstatus: active\n---\n\n## 次にすること\n- 次の一手を確認\n\n## リーダーに決めてほしいこと\n- なし\n",
+            encoding="utf-8",
+        )
+        out = run("session", {"cwd": str(self.root), "source": "startup"})
+        self.assertIn("中立見出し", out)
+        self.assertIn("次の一手を確認", out)
+
 
 if __name__ == "__main__":
     unittest.main()

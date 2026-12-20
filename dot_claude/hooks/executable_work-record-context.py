@@ -94,7 +94,7 @@ def records(root: str) -> list[dict]:
                 "path": str(p),
                 "title": fm.get("title") or p.stem,
                 "status": fm.get("status") or "active",
-                "next": first_line(section(text, "次に Claude がすること")),
+                "next": first_line(section(text, "次にすること") or section(text, "次に Claude がすること")),
                 "pending": pending(text),
                 "mtime": p.stat().st_mtime,
             }
