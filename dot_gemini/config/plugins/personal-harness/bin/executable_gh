@@ -21,8 +21,14 @@ for d in $PATH; do
 done
 set +f
 IFS=$old_ifs
+# 以後のすべて（本物の gh の解決、token の取得、exec）を自分を除いた PATH で走らせる。
+# 実体の違うラッパーが PATH に 2 つ並ぶと、元の PATH のまま相手を exec すれば相手も自分だけ
+# 除いてこちらを exec し返し、終わらなかった（2026-12-21、pre-push の LiveBotTokenTest が
+# 60 秒で止まった）。PATH を毎回縮めれば、ラッパーの数だけ exec したところで必ず尽きる。
+PATH=$clean_path
+export PATH
 
-real_gh=$(PATH=$clean_path; command -v gh) || real_gh=
+real_gh=$(command -v gh) || real_gh=
 if [ -z "$real_gh" ]; then
     echo "[personal-harness] 本物の gh が PATH に見つかりません" >&2
     exit 127
@@ -35,7 +41,7 @@ fi
 token_script=$HOME/.claude/hooks/gh-bot-token.sh
 token=
 if [ -x "$token_script" ]; then
-    token=$(PATH=$clean_path "$token_script" token 2>/dev/null) || token=
+    token=$("$token_script" token 2>/dev/null) || token=
 fi
 if [ -z "$token" ]; then
     echo "[personal-harness] penguinex-agent[bot] の GH_TOKEN を取得できませんでした（$token_script token が失敗したか、鍵が無い）。本人のアカウントへは切り替えずに中止します。本人のアカウントが必要なら AGY_GH_USE_PERSONAL=1 を付けて実行してください。" >&2

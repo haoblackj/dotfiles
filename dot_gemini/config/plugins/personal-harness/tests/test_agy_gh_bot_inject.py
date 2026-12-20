@@ -239,6 +239,25 @@ class WrapperBypassTest(WrapperBase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(calls, [("gh", "pr list", TOKEN)])
 
+    def test_no_ping_pong_between_distinct_wrapper_copies(self):
+        # 実体の違う 2 つのラッパーが PATH に並ぶと、PATH から自分だけ除いて相手を exec し合い、
+        # 終わらなかった（2026-12-21、フックの PATH の下で LiveBotTokenTest が 60 秒で止まった）。
+        dir1 = install_wrapper(Path(self.tmp.name) / "dir1").parent
+        dir2 = install_wrapper(Path(self.tmp.name) / "dir2").parent
+        self.base_path = f"{dir1}:{dir2}:{self.fake_bin}:/usr/bin:/bin"
+        for extra in ({}, {"GH_TOKEN": "given"}, {"AGY_GH_USE_PERSONAL": "1"}):
+            with self.subTest(env=extra):
+                self.record.unlink(missing_ok=True)
+                self.token_calls.unlink(missing_ok=True)
+                proc, calls = self.run_shell("gh pr list", timeout=10, **extra)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                expected = {"GH_TOKEN": "given", "AGY_GH_USE_PERSONAL": "<unset>"}
+                token = next((expected[k] for k in extra), TOKEN)
+                self.assertEqual(calls, [("gh", "pr list", token)])
+                token_calls = (self.token_calls.read_text().splitlines()
+                               if self.token_calls.exists() else [])
+                self.assertEqual(len(token_calls), 0 if extra else 1, token_calls)
+
     def test_no_real_gh_exits_instead_of_looping(self):
         self.base_path = f"{self.plugin_bin}:/usr/bin:/bin"
         for extra in ({}, {"GH_TOKEN": "given"}):
