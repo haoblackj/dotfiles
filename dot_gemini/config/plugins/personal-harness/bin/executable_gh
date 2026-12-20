@@ -1,0 +1,48 @@
+#!/bin/sh
+# Antigravity の run_command で、gh（と credential helper の !gh auth git-credential を通る
+# git push）を penguinex-agent[bot] の名義で動かす薄いラッパー。
+# agy-gh-bot-inject.py が CommandLine の先頭へ PATH="<この bin>:$PATH" を足し、ここを通す。
+# token は本物の gh の環境にだけ入り、呼び出し元のシェル、後続のコマンド、set -x へ出ない。
+# token を取れないときは本人のアカウントへ倒さずに止める（2026-12-21 の Codex 再監査 High 4。
+# 558 行のシェルの書き換えを撤去した置き換え）。
+set +x
+self=$(readlink -f -- "$0") || exit 1
+
+# この PATH の要素のうち、gh がこのラッパー自身の物を除く（再帰の防止。シンボリックリンクも見る）。
+clean_path=
+old_ifs=$IFS
+IFS=:
+set -f
+for d in $PATH; do
+    if [ -e "${d:-.}/gh" ] && [ "$(readlink -f -- "${d:-.}/gh")" = "$self" ]; then
+        continue
+    fi
+    clean_path=${clean_path:+$clean_path:}$d
+done
+set +f
+IFS=$old_ifs
+
+real_gh=$(PATH=$clean_path; command -v gh) || real_gh=
+if [ -z "$real_gh" ]; then
+    echo "[personal-harness] 本物の gh が PATH に見つかりません" >&2
+    exit 127
+fi
+
+if [ "${AGY_GH_USE_PERSONAL:-}" = 1 ] || [ -n "${GH_TOKEN:-}" ]; then
+    exec "$real_gh" "$@"
+fi
+
+token_script=$HOME/.claude/hooks/gh-bot-token.sh
+token=
+if [ -x "$token_script" ]; then
+    token=$(PATH=$clean_path "$token_script" token 2>/dev/null) || token=
+fi
+if [ -z "$token" ]; then
+    echo "[personal-harness] penguinex-agent[bot] の GH_TOKEN を取得できませんでした（$token_script token が失敗したか、鍵が無い）。本人のアカウントへは切り替えずに中止します。本人のアカウントが必要なら AGY_GH_USE_PERSONAL=1 を付けて実行してください。" >&2
+    exit 1
+fi
+
+# env GH_TOKEN=... で渡すと token が env の argv（/proc/<pid>/cmdline）に載るので、このプロセスの中で export する。
+GH_TOKEN=$token
+export GH_TOKEN
+exec "$real_gh" "$@"

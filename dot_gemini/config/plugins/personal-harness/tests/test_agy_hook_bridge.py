@@ -11,6 +11,7 @@ decision で fail-open になる、の 3 件。
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,7 @@ def _script(name):
 BRIDGE = _script("agy-hook-bridge.py")
 HOOKS_JSON = PLUGIN_DIR / "hooks.json"
 GH_GUARD = Path.home() / ".claude" / "hooks" / "guard-gh-target-repo.py"
+IMAGE_GUARD = Path.home() / ".local" / "share" / "claude-private" / "hooks" / "guard-image-read.py"
 
 
 def payload(name, args=None, **extra):
@@ -155,6 +157,24 @@ class McpNameNormalizationTest(BridgeBase):
                 self.assertEqual(out["decision"], "deny")
                 self.assertTrue(out["reason"])
 
+    def test_server_and_tool_names_are_lowercased(self):
+        # 2026-12-21 の Codex 再監査 High 1: 既存のガードは小文字の名前で判定する
+        # （guard-image-read.py は tool.startswith("mcp__comfyui__")）。
+        cases = [
+            (payload("mcp_ComfyUI_get_image", {"id": 1}), "mcp__comfyui__get_image"),
+            (payload("mcp_ComfyUI_Get_Image", {}), "mcp__comfyui__get_image"),
+            (payload("call_mcp_tool", {"ServerName": "ComfyUI", "ToolName": "get_image",
+                                       "Arguments": {}}), "mcp__comfyui__get_image"),
+            (payload("call_mcp_tool", {"ServerName": " GitHub ", "ToolName": "Create_Issue"}),
+             "mcp__github__create_issue"),
+            (payload("mcp__ComfyUI__get_image", {}), "mcp__comfyui__get_image"),
+        ]
+        for p, expected in cases:
+            with self.subTest(name=p["toolCall"]["name"]):
+                rc, out, _ = self.run_bridge(p, "--fail-closed", target=self.hook)
+                self.assertEqual((rc, out), (0, {}))
+                self.assertEqual(self.captured_input()["tool_name"], expected)
+
     def test_unparseable_single_underscore_names_deny(self):
         for name in ("mcp_", "mcp_github", "mcp_tool"):
             with self.subTest(name=name):
@@ -199,6 +219,40 @@ class RealGuardIntegrationTest(BridgeBase):
         self.assertEqual((rc, out), (0, {}))
 
 
+class RealImageGuardIntegrationTest(BridgeBase):
+    """大文字の混じるサーバ名でも、画像ガードが働くリポジトリの cwd では本物の guard-image-read.py が止めること。
+
+    ガードが働くリポジトリの名前は非公開なので、ここには書かずにガードの CBR 定数から読む。
+    """
+
+    def setUp(self):
+        super().setUp()
+        if not IMAGE_GUARD.is_file():
+            self.skipTest("guard-image-read.py が無い環境")
+        m = re.search(r'^CBR\s*=\s*"([^"]+)"', IMAGE_GUARD.read_text(encoding="utf-8"), re.MULTILINE)
+        self.assertIsNotNone(m, "guard-image-read.py の CBR 定数を読めない")
+        self.guarded_cwd = str(Path.home() / "repo" / m.group(1))
+
+    def test_mixed_case_get_image_is_denied_in_guarded_repo(self):
+        cwd = self.guarded_cwd
+        cases = [
+            payload("mcp_ComfyUI_get_image", {"id": 1}, cwd=cwd),
+            payload("call_mcp_tool", {"ServerName": "ComfyUI", "ToolName": "get_image",
+                                      "Arguments": {"id": 1}}, cwd=cwd),
+            payload("mcp_comfyui_get_image", {"id": 1}, cwd=cwd),
+        ]
+        for p in cases:
+            with self.subTest(name=p["toolCall"]["name"]):
+                rc, out, err = self.run_bridge(p, "--fail-closed", "--allow-if-missing", target=IMAGE_GUARD)
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(out.get("decision"), "deny", out)
+
+    def test_get_image_outside_guarded_repo_is_allowed(self):
+        p = payload("mcp_ComfyUI_get_image", {"id": 1}, cwd="/home/someone/other-repo")
+        rc, out, _ = self.run_bridge(p, "--fail-closed", target=IMAGE_GUARD)
+        self.assertEqual((rc, out), (0, {}))
+
+
 class FailClosedTest(BridgeBase):
     """High 3: --fail-closed のときは、どの異常でも exit 0 と decision deny を返す。"""
 
@@ -226,10 +280,27 @@ class FailClosedTest(BridgeBase):
     def test_args_not_dict(self):
         self.assert_denied({"toolCall": {"name": "run_command", "args": "ls"}})
 
-    def test_args_none_is_accepted(self):
+    def test_args_null_or_missing_denies(self):
+        # 2026-12-21 の Codex 再監査 High 3: args が null のとき空の dict へ倒すと、
+        # read_file の Path も call_mcp_tool の ServerName も空になり、ガードが何も見ずに通していた。
+        for name in ("read_file", "run_command", "call_mcp_tool"):
+            with self.subTest(name=name, case="null"):
+                self.assert_denied({"toolCall": {"name": name, "args": None}, "cwd": "/w"})
+            with self.subTest(name=name, case="missing"):
+                self.assert_denied({"toolCall": {"name": name}, "cwd": "/w"})
+
+    def test_args_null_reaches_no_hook(self):
+        # deny は変換の段で決まり、フックは起動されない。
         hook = self.fake_hook("print('{}')\n")
-        rc, out, _ = self.run_bridge({"toolCall": {"name": "run_command", "args": None}},
+        rc, out, _ = self.run_bridge({"toolCall": {"name": "read_file", "args": None}},
                                      "--fail-closed", target=hook)
+        self.assertEqual((rc, out["decision"]), (0, "deny"))
+        self.assertFalse(self.captured.exists())
+
+    def test_args_null_allowed_without_fail_closed(self):
+        # --fail-closed を付けない呼び方（route-deletes-to-trash.sh）は従来どおり通す。
+        hook = self.fake_hook("print('{}')\n")
+        rc, out, _ = self.run_bridge({"toolCall": {"name": "run_command", "args": None}}, target=hook)
         self.assertEqual((rc, out), (0, {}))
 
     def test_stdin_not_json_or_not_object(self):

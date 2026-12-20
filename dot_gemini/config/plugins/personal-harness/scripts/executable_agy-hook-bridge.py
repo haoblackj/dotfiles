@@ -15,6 +15,13 @@ MCP の名前（2026-12-21 の Codex 監査 High 1）:
   mcp_<server>_<tool> は最初の _ でサーバ名を切る。サーバ名に _ を含むと残りがツール名側へ
   寄るが、guard-gh-target-repo.py は名前全体で github を、末尾で書き込みの語を探すので、
   書き込みの判定は落ちない。
+  作った名前は全体を小文字へ揃える。既存のガードは小文字の名前で判定し（guard-image-read.py は
+  tool.startswith("mcp__comfyui__")）、mcp_ComfyUI_get_image や ServerName "ComfyUI" が
+  素通りしていた（2026-12-21 の Codex 再監査 High 1）。
+
+args の null（同 High 3）:
+  --fail-closed のときは toolCall.args の null と欠落を deny にする。空の dict へ倒すと
+  read_file の Path や call_mcp_tool の ServerName が空になり、ガードが何も見ずに通すため。
 """
 
 import argparse
@@ -79,18 +86,18 @@ def translate_mcp(name: str, args: dict) -> tuple[str, dict] | None:
         if not (isinstance(server, str) and server.strip() and isinstance(tool, str) and tool.strip()):
             raise BridgeError(f"{name} のサーバ名とツール名を解析できません")
         arguments = _mcp_arguments(_first(args, "Arguments", "arguments", "args"))
-        return f"mcp__{server.strip()}__{tool.strip()}", arguments
+        return f"mcp__{server.strip()}__{tool.strip()}".lower(), arguments
     if MCP_PASSTHROUGH.match(name):
-        return name, args
+        return name.lower(), args
     if name.startswith("mcp_"):
         m = MCP_SINGLE.match(name)
         if not m:
             raise BridgeError(f"MCP のツール名 {name} からサーバ名とツール名を解析できません")
-        return f"mcp__{m.group(1)}__{m.group(2)}", args
+        return f"mcp__{m.group(1)}__{m.group(2)}".lower(), args
     return None
 
 
-def translate_input(agy_payload: dict) -> dict:
+def translate_input(agy_payload: dict, fail_closed: bool) -> dict:
     tc = agy_payload.get("toolCall")
     if not isinstance(tc, dict):
         raise BridgeError("toolCall が無いかオブジェクトではありません")
@@ -99,6 +106,10 @@ def translate_input(agy_payload: dict) -> dict:
         raise BridgeError("toolCall.name が空か文字列ではありません")
     args = tc.get("args")
     if args is None:
+        # 空の dict へ倒すと Path も ServerName も空になり、ガードが何も見ずに通す
+        # （2026-12-21 の Codex 再監査 High 3）。fail-open の呼び方だけ従来どおり空で続ける。
+        if fail_closed:
+            raise BridgeError("toolCall.args が null か欠けています")
         args = {}
     if not isinstance(args, dict):
         raise BridgeError("toolCall.args がオブジェクトではありません")
@@ -193,7 +204,7 @@ def bridge(opts) -> None:
     if not isinstance(agy_payload, dict):
         raise BridgeError("入力 JSON がオブジェクトではありません")
 
-    claude_payload = translate_input(agy_payload)
+    claude_payload = translate_input(agy_payload, opts.fail_closed)
     proc = run_hook(build_command(target), json.dumps(claude_payload, ensure_ascii=False), opts.timeout)
 
     if proc.returncode != 0:

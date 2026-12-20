@@ -1,18 +1,20 @@
-"""agy-gh-bot-inject.py の単体テスト。
+"""bin/gh（bot 名義のラッパー）と agy-gh-bot-inject.py のテスト。
 
-書き換えた CommandLine を実際に bash（と dash、zsh があればそれも）で走らせ、偽の gh、git、
-probe が受け取った GH_TOKEN を記録して確かめる。本物の鍵と gh-bot-token.sh は使わない
-（HOME を一時ディレクトリへ向け、偽の gh-bot-token.sh を置く）。
+ラッパーは実プロセスで走らせる。一時ディレクトリの HOME に偽の gh-bot-token.sh を置き、
+PATH には引数と受け取った GH_TOKEN を記録する偽の gh と probe を置く。
+最後の LiveBotTokenTest だけは本物の ~/.claude/hooks/gh-bot-token.sh と鍵で GitHub へ問い合わせる
+（鍵が無い環境では飛ばす）。
 
-経緯: 2026-12-21 の Codex の独立監査（High 4）。正規表現の判定が gh-helper、
-git log --grep push、コメント内の GH_TOKEN= を誤認し、command gh version を逃していた。
-先頭の export で同じ CommandLine の後続のコマンドへ bot の token が漏れ、token の取得に
-失敗すると本人のアカウントで黙って続いていた。
+経緯: 2026-12-21 の Codex 再監査 High 4。CommandLine をシェルの字句解析で書き換える 558 行の版は、
+bash -c の後続のコマンドへの継承、set -x での露出、取得失敗後の ; での続行、局所代入での全体の
+除外、鍵が無いときの本人のアカウントへの素通しが残った。PATH の 1 行と bin/gh へ置き換えた。
 """
 
 import json
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -22,244 +24,341 @@ from pathlib import Path
 PLUGIN_DIR = Path(__file__).resolve().parent.parent
 
 
-def _script(name):
-    for candidate in (PLUGIN_DIR / "scripts" / name, PLUGIN_DIR / "scripts" / f"executable_{name}"):
+def _plugin_file(folder, name):
+    # chezmoi のソース側（executable_ 付き）とターゲット側のどちらで走らせても同じ物を指す。
+    for candidate in (PLUGIN_DIR / folder / name, PLUGIN_DIR / folder / f"executable_{name}"):
         if candidate.is_file():
             return candidate
     raise FileNotFoundError(name)
 
 
-INJECT = _script("agy-gh-bot-inject.py")
-TOKEN = "BOT-TOKEN-FAKE"
+INJECT = _plugin_file("scripts", "agy-gh-bot-inject.py")
+WRAPPER = _plugin_file("bin", "gh")
+TOKEN = "BOT-TOKEN-FAKE-7f3a"
+PATH_LINE = 'PATH="$HOME/.gemini/config/plugins/personal-harness/bin:$PATH"\n'
+REAL_TOKEN_SCRIPT = Path.home() / ".claude" / "hooks" / "gh-bot-token.sh"
+REAL_KEY = Path(os.environ.get(
+    "CLAUDE_GH_BOT_KEY",
+    Path.home() / ".local/share/claude-private/secrets/penguinex-agent/private-key.pem.age"))
 
 FAKE_RECORDER = """#!/bin/sh
 printf '%s|%s|%s\\n' "$(basename "$0")" "$*" "${GH_TOKEN-<unset>}" >> "$RECORD"
+if [ "$1 $2" = "auth git-credential" ]; then
+    cat >/dev/null
+    printf 'username=x-access-token\\npassword=%s\\n' "${GH_TOKEN-}"
+fi
 """
 
 
-class InjectBase(unittest.TestCase):
-    shells = ["bash"]
+def run_group(cmd, env, timeout, cwd):
+    """プロセスグループで走らせ、timeout でグループごと止めて失敗にする。
 
+    ラッパーが自分を exec し続ける退行では、subprocess.run の timeout は bash だけを止め、
+    パイプを握った孫が回り続けてテストが返らなかった（2026-12-21 に壊したラッパーで実測）。
+    """
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            env=env, cwd=cwd, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        raise AssertionError(f"{timeout} 秒で終わらない（再帰の疑い）: {cmd[-1]!r}") from None
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+def install_wrapper(bin_dir: Path) -> Path:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    target = bin_dir / "gh"
+    shutil.copyfile(WRAPPER, target)
+    target.chmod(0o755)
+    return target
+
+
+class WrapperBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.home = Path(self.tmp.name) / "home"
-        hooks = self.home / ".claude" / "hooks"
-        hooks.mkdir(parents=True)
-        self.token_script = hooks / "gh-bot-token.sh"
-        self.set_token_script(ok=True)
-        self.key = Path(self.tmp.name) / "key.age"
-        self.ident = Path(self.tmp.name) / "key.txt"
-        self.key.write_text("k")
-        self.ident.write_text("i")
-        self.bin = Path(self.tmp.name) / "bin"
-        self.bin.mkdir()
-        for name in ("gh", "git", "probe", "gh-helper"):
-            p = self.bin / name
+        root = Path(self.tmp.name)
+        self.home = root / "home"
+        self.plugin_bin = self.home / ".gemini/config/plugins/personal-harness/bin"
+        self.wrapper = install_wrapper(self.plugin_bin)
+        self.record = root / "record.txt"
+        self.token_calls = root / "token-calls.txt"
+        self.hooks = self.home / ".claude" / "hooks"
+        self.hooks.mkdir(parents=True)
+        self.token_script = self.hooks / "gh-bot-token.sh"
+        self.set_token_script("ok")
+        self.fake_bin = root / "fakebin"
+        self.fake_bin.mkdir()
+        for name in ("gh", "probe", "gh-helper"):
+            p = self.fake_bin / name
             p.write_text(FAKE_RECORDER)
             p.chmod(0o755)
-        self.record = Path(self.tmp.name) / "record.txt"
+        self.base_path = f"{self.fake_bin}:/usr/bin:/bin"
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def set_token_script(self, ok):
-        body = f"#!/bin/sh\n[ \"$1\" = token ] && echo {TOKEN}\n" if ok else "#!/bin/sh\nexit 1\n"
-        self.token_script.write_text(body)
+    def set_token_script(self, mode):
+        bodies = {
+            "ok": f"echo {TOKEN}",
+            "fail": "exit 1",
+            "empty": "exit 0",
+        }
+        self.token_script.write_text(
+            "#!/bin/sh\n" f'echo "$1" >> "{self.token_calls}"\n' + bodies[mode] + "\n")
         self.token_script.chmod(0o755)
 
-    def hook_env(self):
-        env = {k: v for k, v in os.environ.items() if k != "GH_TOKEN"}
-        env.update(HOME=str(self.home), CLAUDE_GH_BOT_KEY=str(self.key),
-                   CLAUDE_GH_BOT_AGE_IDENTITY=str(self.ident))
+    def env(self, **extra):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("GH_TOKEN", "AGY_GH_USE_PERSONAL", "SHELLOPTS", "BASH_ENV", "ENV")}
+        env.update(HOME=str(self.home), PATH=self.base_path, RECORD=str(self.record),
+                   XDG_RUNTIME_DIR=str(Path(self.tmp.name) / "run"))
+        env.update(extra)
         return env
 
-    def run_hook(self, command, name="run_command"):
-        stdin = json.dumps({"toolCall": {"id": "t", "name": name, "args": {"CommandLine": command}}})
-        proc = subprocess.run([sys.executable, str(INJECT)], input=stdin, capture_output=True,
-                              text=True, env=self.hook_env(), timeout=20)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        return json.loads(proc.stdout)
-
-    def rewritten(self, command):
-        out = self.run_hook(command)
-        if "overwrite" in out:
-            self.assertEqual(out.get("decision"), "allow")
-            return out["overwrite"]["CommandLine"]
-        return None
-
-    def execute(self, command_line, shell="bash"):
-        if self.record.exists():
-            self.record.unlink()
-        env = self.hook_env()
-        env.update(PATH=f"{self.bin}:{os.environ['PATH']}", RECORD=str(self.record))
-        proc = subprocess.run([shell, "-c", command_line], capture_output=True, text=True,
-                              env=env, timeout=20, cwd=self.tmp.name)
+    def run_shell(self, script, shell="bash", timeout=10, **env):
+        """PATH の 1 行を先頭に足したスクリプトを走らせ、(proc, 記録した呼び出し) を返す。"""
+        proc = run_group([shell, "-c", PATH_LINE + script], self.env(**env), timeout, self.tmp.name)
         lines = self.record.read_text().splitlines() if self.record.exists() else []
         return proc, [tuple(line.split("|")) for line in lines]
 
-    def tokens_seen(self, command, shell="bash"):
-        """書き換え後のコマンドを走らせ、(プログラム, 引数, GH_TOKEN) の一覧を返す。"""
-        line = self.rewritten(command)
-        proc, calls = self.execute(line if line is not None else command, shell)
-        return line, proc, calls
+    def token_script_called(self):
+        return self.token_calls.exists()
 
 
-class DetectionTest(InjectBase):
-    def assert_injected(self, command, expected_calls):
-        line, proc, calls = self.tokens_seen(command)
-        self.assertIsNotNone(line, f"注入されなかった: {command}")
-        self.assertNotIn(TOKEN, line, "生の token を CommandLine へ書かない")
-        self.assertEqual(calls, expected_calls, proc.stderr)
+class WrapperScopeTest(WrapperBase):
+    """token は本物の gh の環境にだけ入り、外へ出ない。"""
 
-    def assert_untouched(self, command):
-        self.assertIsNone(self.rewritten(command), command)
+    def test_gh_gets_bot_token(self):
+        proc, calls = self.run_shell("gh pr list")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls, [("gh", "pr list", TOKEN)])
 
-    def test_plain_gh(self):
-        self.assert_injected("gh pr list", [("gh", "pr list", TOKEN)])
+    def test_following_commands_do_not_see_token(self):
+        for script in ("gh pr list; probe", "gh pr list && probe", "gh pr list | probe",
+                       "probe; gh pr list; probe"):
+            with self.subTest(script=script):
+                self.record.unlink(missing_ok=True)
+                proc, calls = self.run_shell(script)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                for prog, _, token in calls:
+                    self.assertEqual(token, TOKEN if prog == "gh" else "<unset>", calls)
 
-    def test_command_wrapper(self):
-        self.assert_injected("command gh version", [("gh", "version", TOKEN)])
+    def test_bash_c_env_after_gh_has_no_token(self):
+        proc, calls = self.run_shell("bash -c 'gh api /user; env'")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls, [("gh", "api /user", TOKEN)])
+        self.assertNotIn(TOKEN, proc.stdout)
+        self.assertFalse(re.search(r"^GH_TOKEN=", proc.stdout, re.MULTILINE))
 
-    def test_env_and_timeout_wrappers(self):
-        self.assert_injected("env FOO=1 gh api /user", [("gh", "api /user", TOKEN)])
-        self.assert_injected("timeout 5 gh auth status", [("gh", "auth status", TOKEN)])
+    def test_set_x_in_caller_does_not_print_token(self):
+        for script in ("set -x; gh pr list; probe", "bash -x -c 'gh pr list'"):
+            with self.subTest(script=script):
+                proc, _ = self.run_shell(script)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("gh pr list", proc.stderr)
+                self.assertNotIn(TOKEN, proc.stderr + proc.stdout)
 
-    def test_assignment_prefix_kept(self):
-        self.assert_injected("FOO=1 gh repo view", [("gh", "repo view", TOKEN)])
-
-    def test_absolute_path_and_quoted_name(self):
-        line = self.rewritten(f"{self.bin}/gh pr view")
-        self.assertIsNotNone(line)
-        self.assert_injected('"gh" issue list', [("gh", "issue list", TOKEN)])
-
-    def test_git_push_with_global_options(self):
-        self.assert_injected("git -C . -c core.x=y push origin main",
-                             [("git", "-C . -c core.x=y push origin main", TOKEN)])
-        self.assert_injected("git --no-pager push", [("git", "--no-pager push", TOKEN)])
-
-    def test_gh_helper_is_not_gh(self):
-        self.assert_untouched("gh-helper run")
-
-    def test_git_log_grep_push_is_not_push(self):
-        self.assert_untouched("git log --grep push")
-        self.assert_untouched("git commit -m 'push later'")
-
-    def test_word_gh_as_argument_is_not_command(self):
-        self.assert_untouched("echo gh pr list")
-        self.assert_untouched("grep -r 'gh ' .")
-
-    def test_comment_and_heredoc_are_ignored(self):
-        self.assert_untouched("ls # gh pr list")
-        self.assert_untouched("cat <<'EOF'\ngh pr list\ngit push\nEOF\n")
-
-    def test_comment_does_not_opt_out(self):
-        self.assert_injected("gh version # GH_TOKEN=", [("gh", "version", TOKEN)])
-
-    def test_quoted_assignment_text_does_not_opt_out(self):
-        self.assert_injected("echo 'GH_TOKEN=x'; gh pr list", [("gh", "pr list", TOKEN)])
-
-    def test_command_boundaries(self):
-        self.assert_injected("cd . && gh pr list || true", [("gh", "pr list", TOKEN)])
-        self.assert_injected("(gh pr list)", [("gh", "pr list", TOKEN)])
-        self.assert_injected("if gh pr list; then probe ok; fi",
-                             [("gh", "pr list", TOKEN), ("probe", "ok", "<unset>")])
-        self.assert_injected("echo $(gh api /user)", [("gh", "api /user", TOKEN)])
-        self.assert_injected('echo "`gh api /x`"', [("gh", "api /x", TOKEN)])
-
-    def test_function_body(self):
-        self.assert_injected("f() { gh pr list; }; f", [("gh", "pr list", TOKEN)])
-
-    def test_redirections_and_heredoc_input(self):
-        # パイプの両側は並行に走り、記録の順番は揺れるので集合で比べる。
-        line, proc, calls = self.tokens_seen("gh api /x 2>&1 | probe tail")
-        self.assertEqual(set(calls), {("gh", "api /x", TOKEN), ("probe", "tail", "<unset>")})
-        self.assert_injected("gh api --input - <<EOF\n{}\nEOF\nprobe next",
-                             [("gh", "api --input -", TOKEN), ("probe", "next", "<unset>")])
-
-    def test_shell_c_string(self):
-        self.assert_injected("bash -c 'gh pr list'", [("gh", "pr list", TOKEN)])
-
-    def test_xargs(self):
-        self.assert_injected("printf 'a\\n' | xargs gh issue view", [("gh", "issue view a", TOKEN)])
-
-
-class OptOutTest(InjectBase):
-    def assert_untouched(self, command):
-        self.assertIsNone(self.rewritten(command), command)
-
-    def test_explicit_opt_outs(self):
-        for command in (
-            "env -u GH_TOKEN gh pr list",
-            "env --unset=GH_TOKEN gh pr list",
-            "unset GH_TOKEN; gh pr list",
-            "GH_TOKEN=abc gh pr list",
-            "export GH_TOKEN=abc; gh pr list",
-            "env GH_TOKEN=abc gh pr list",
-            "env -i gh pr list",
-            "bash -c 'unset GH_TOKEN; gh pr list'",
-        ):
-            with self.subTest(command=command):
-                self.assert_untouched(command)
-
-
-class ScopeTest(InjectBase):
-    """後続の無関係なコマンドへ GH_TOKEN を漏らさない。"""
-
-    def test_token_only_reaches_gh(self):
-        for shell in ("bash", "dash", "zsh"):
+    def test_other_shells(self):
+        for shell in ("sh", "dash", "zsh"):
             if not shutil.which(shell):
                 continue
             with self.subTest(shell=shell):
-                line, proc, calls = self.tokens_seen("probe before; gh pr list; probe after", shell)
-                self.assertEqual(calls, [("probe", "before", "<unset>"), ("gh", "pr list", TOKEN),
-                                         ("probe", "after", "<unset>")], proc.stderr)
+                self.record.unlink(missing_ok=True)
+                proc, calls = self.run_shell("gh pr list; probe", shell=shell)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(calls, [("gh", "pr list", TOKEN), ("probe", "", "<unset>")])
 
-    def test_pipeline_neighbour_does_not_see_token(self):
-        line, proc, calls = self.tokens_seen("gh pr list | probe pipe")
-        self.assertEqual(set(calls), {("probe", "pipe", "<unset>"), ("gh", "pr list", TOKEN)})
-
-    def test_token_variable_not_left_in_shell(self):
-        line = self.rewritten("gh pr list; probe $_phgb_t")
-        proc, calls = self.execute(line)
-        self.assertIn(("probe", "", "<unset>"), calls)
+    def test_gh_helper_untouched(self):
+        proc, calls = self.run_shell("gh-helper x")
+        self.assertEqual(calls, [("gh-helper", "x", "<unset>")])
+        self.assertFalse(self.token_script_called())
 
 
-class TokenFailureTest(InjectBase):
-    def test_failure_stops_gh_with_message(self):
-        self.set_token_script(ok=False)
-        line, proc, calls = self.tokens_seen("gh pr create --fill && probe after")
-        self.assertEqual(calls, [], "gh も後続の && も走らない")
+class WrapperFailureTest(WrapperBase):
+    """token を取れないときは本人のアカウントで走らせずに非 0 で止まる。"""
+
+    def assert_stopped(self, proc, calls):
         self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("penguinex-agent", proc.stderr)
-        self.assertIn("本人", proc.stderr)
+        self.assertIn("[personal-harness]", proc.stderr)
+        self.assertNotIn(("gh", "pr create", "<unset>"), calls)
+        self.assertFalse([c for c in calls if c[1] == "pr create"], calls)
 
-    def test_failure_does_not_fall_back_in_sequence(self):
-        self.set_token_script(ok=False)
-        line, proc, calls = self.tokens_seen("gh pr list; probe after")
-        self.assertNotIn("gh", [c[0] for c in calls])
-        self.assertIn(("probe", "after", "<unset>"), calls)
+    def test_token_script_fails(self):
+        self.set_token_script("fail")
+        self.assert_stopped(*self.run_shell("gh pr create"))
+
+    def test_token_script_prints_nothing(self):
+        self.set_token_script("empty")
+        self.assert_stopped(*self.run_shell("gh pr create"))
+
+    def test_token_script_missing(self):
+        self.token_script.unlink()
+        self.assert_stopped(*self.run_shell("gh pr create"))
+
+    def test_key_missing_with_real_token_script(self):
+        # 本物の gh-bot-token.sh を一時の HOME へ写し、鍵とキャッシュの無い状態で走らせる。
+        if not REAL_TOKEN_SCRIPT.is_file():
+            self.skipTest("gh-bot-token.sh が無い環境")
+        shutil.copyfile(REAL_TOKEN_SCRIPT, self.token_script)
+        self.token_script.chmod(0o755)
+        age = shutil.which("age")
+        if age:
+            self.base_path = f"{self.fake_bin}:{Path(age).parent}:/usr/bin:/bin"
+        proc, calls = self.run_shell(
+            "gh pr create", CLAUDE_GH_BOT_KEY=str(Path(self.tmp.name) / "no-key.age"),
+            CLAUDE_GH_BOT_AGE_IDENTITY=str(Path(self.tmp.name) / "no-id.txt"))
+        self.assert_stopped(proc, calls)
+
+    def test_failure_stops_and_semicolon_continues_without_token(self):
+        # 取得に失敗した gh は止まり、; の後ろのコマンドは token 無しのまま走る（本人へ倒さない）。
+        self.set_token_script("fail")
+        proc, calls = self.run_shell("gh pr create; probe")
+        self.assertEqual(calls, [("probe", "", "<unset>")])
 
 
-class EnvironmentTest(InjectBase):
-    def test_no_keys_means_no_injection(self):
-        self.key.unlink()
-        self.assertEqual(self.run_hook("gh pr list"), {})
+class WrapperBypassTest(WrapperBase):
+    def test_personal_opt_in(self):
+        proc, calls = self.run_shell("AGY_GH_USE_PERSONAL=1 gh auth status")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls, [("gh", "auth status", "<unset>")])
+        self.assertFalse(self.token_script_called())
 
-    def test_other_tools_and_bad_input(self):
-        self.assertEqual(self.run_hook("gh pr list", name="read_file"), {})
-        proc = subprocess.run([sys.executable, str(INJECT)], input="not json", capture_output=True,
-                              text=True, env=self.hook_env(), timeout=20)
-        self.assertEqual((proc.returncode, json.loads(proc.stdout)), (0, {}))
+    def test_existing_gh_token_is_kept(self):
+        proc, calls = self.run_shell("GH_TOKEN=given gh api /user")
+        self.assertEqual(calls, [("gh", "api /user", "given")])
+        self.assertFalse(self.token_script_called())
 
-    def test_shebang_script_untouched(self):
-        self.assertEqual(self.run_hook("#!/bin/sh\ngh pr list\n"), {})
+    def test_no_recursion_with_duplicate_and_symlinked_wrapper_dirs(self):
+        link_dir = Path(self.tmp.name) / "linkbin"
+        link_dir.mkdir()
+        (link_dir / "gh").symlink_to(self.wrapper)
+        self.base_path = f"{link_dir}:{self.plugin_bin}:{self.fake_bin}:/usr/bin:/bin"
+        proc, calls = self.run_shell("gh pr list", timeout=10)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls, [("gh", "pr list", TOKEN)])
 
-    def test_unparseable_with_gh_is_denied(self):
-        out = self.run_hook("case x in x) gh pr list ;; esac")
-        self.assertEqual(out.get("decision"), "deny")
-        self.assertTrue(out.get("reason"))
-        out = self.run_hook("echo 'unterminated")
-        self.assertEqual(out, {})
+    def test_no_real_gh_exits_instead_of_looping(self):
+        self.base_path = f"{self.plugin_bin}:/usr/bin:/bin"
+        for extra in ({}, {"GH_TOKEN": "given"}):
+            with self.subTest(env=extra):
+                proc, _ = self.run_shell("gh pr list", timeout=10, **extra)
+                self.assertEqual(proc.returncode, 127, proc.stderr)
+                self.assertIn("本物の gh", proc.stderr)
+
+
+class GitCredentialHelperTest(WrapperBase):
+    """git push の認証（credential helper の !gh auth git-credential）もラッパーを通る。"""
+
+    def test_credential_fill_uses_wrapper(self):
+        gitconfig = Path(self.tmp.name) / "gitconfig"
+        gitconfig.write_text('[credential "https://github.com"]\n\thelper =\n'
+                             "\thelper = !gh auth git-credential\n")
+        proc, calls = self.run_shell(
+            "printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill",
+            GIT_CONFIG_GLOBAL=str(gitconfig), GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls, [("gh", "auth git-credential get", TOKEN)])
+        self.assertIn(f"password={TOKEN}", proc.stdout)
+
+
+class InjectTest(unittest.TestCase):
+    def decide(self, command, name="run_command"):
+        stdin = json.dumps({"toolCall": {"id": "t", "name": name, "args": {"CommandLine": command}}})
+        return self.run_inject(stdin)
+
+    def run_inject(self, stdin):
+        proc = subprocess.run([sys.executable, str(INJECT)], input=stdin, capture_output=True,
+                              text=True, timeout=20)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout)
+
+    def test_full_path_gh_is_denied(self):
+        for command in (
+            "/home/linuxbrew/.linuxbrew/bin/gh pr list",
+            "/usr/bin/gh api /user",
+            "./gh version",
+            "cd /r && /usr/bin/gh pr create",
+            "ls; /usr/bin/gh pr list",
+            "echo x | /usr/bin/gh api -",
+            "command /usr/bin/gh pr list",
+            "env FOO=1 /usr/bin/gh pr list",
+            "FOO=1 /usr/bin/gh pr list",
+            "timeout 5 /usr/bin/gh pr list",
+            '"/usr/bin/gh" pr list',
+            "x=$(/usr/bin/gh pr list)",
+            "(/usr/bin/gh pr list)",
+            "bash -c '/usr/bin/gh pr list'",
+            "ls\n/usr/bin/gh pr list",
+            "if true; then /usr/bin/gh pr list; fi",
+        ):
+            with self.subTest(command=command):
+                out = self.decide(command)
+                self.assertEqual(out.get("decision"), "deny", out)
+                self.assertIn("AGY_GH_USE_PERSONAL=1", out["reason"])
+
+    def test_not_denied(self):
+        for command in ("/path/to/gh-helper run", "echo /usr/bin/gh", "ls -la /usr/bin/gh",
+                        "cat ~/.config/gh/hosts.yml", "which gh", "git -C /r/gh status",
+                        "AGY_GH_USE_PERSONAL=1 /usr/bin/gh auth status"):
+            with self.subTest(command=command):
+                self.assertNotEqual(self.decide(command).get("decision"), "deny")
+
+    def test_path_line_is_prepended(self):
+        for command in ("gh pr list", "git push origin HEAD", "gh-helper x",
+                        "git log --grep push", "cd /r && gh pr create --fill"):
+            with self.subTest(command=command):
+                out = self.decide(command)
+                self.assertEqual(out, {"decision": "allow",
+                                       "overwrite": {"CommandLine": PATH_LINE + command}})
+
+    def test_unrelated_commands_untouched(self):
+        for command in ("ls -la", "echo hi", "#!/bin/bash\ngh pr list", "  #!/bin/sh\ngit push"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command), {})
+
+    def test_other_tools_and_bad_input_untouched(self):
+        self.assertEqual(self.decide("gh pr list", name="read_file"), {})
+        for stdin in ("not json", "[1]", '{"toolCall": "x"}', '{"toolCall": {"name": "run_command"}}',
+                      '{"toolCall": {"name": "run_command", "args": null}}',
+                      '{"toolCall": {"name": "run_command", "args": {"CommandLine": 3}}}'):
+            with self.subTest(stdin=stdin):
+                self.assertEqual(self.run_inject(stdin), {})
+
+    def test_hook_output_contains_no_secret(self):
+        out = json.dumps(self.decide("gh pr list"))
+        self.assertNotIn("GH_TOKEN", out)
+        self.assertNotIn("gh-bot-token", out)
+
+    def test_inject_is_small(self):
+        # 558 行の字句解析へ戻さない（2026-12-21 の再監査 High 4 の設計判断）。
+        self.assertLessEqual(len(INJECT.read_text(encoding="utf-8").splitlines()), 60)
+
+
+@unittest.skipUnless(REAL_TOKEN_SCRIPT.is_file() and REAL_KEY.is_file(), "bot の鍵が無い環境")
+class LiveBotTokenTest(unittest.TestCase):
+    """本物の gh-bot-token.sh で GitHub へ問い合わせ、token が後続のコマンドに残らないこと。"""
+
+    def test_installation_repositories_and_no_leak(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wrapper_dir = Path(tmp) / "bin"
+            install_wrapper(wrapper_dir)
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("GH_TOKEN", "AGY_GH_USE_PERSONAL", "SHELLOPTS", "BASH_ENV")}
+            wrapped = dict(env, PATH=f"{wrapper_dir}:{env['PATH']}")
+            # /installation/repositories は installation token でしか呼べない（本人の token は 403）。
+            proc = run_group(
+                ["bash", "-c", "set -x; gh api /installation/repositories --jq .total_count; env"],
+                wrapped, 60, tmp)
+            self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+            first, *rest = proc.stdout.splitlines()
+            self.assertGreater(int(first), 0)
+            self.assertFalse([line for line in rest if line.startswith("GH_TOKEN=")])
+            real_token = subprocess.run([str(REAL_TOKEN_SCRIPT), "token"], capture_output=True,
+                                        text=True, env=env, timeout=60).stdout.strip()
+            self.assertTrue(real_token)
+            self.assertNotIn(real_token, proc.stdout + proc.stderr)
 
 
 if __name__ == "__main__":
