@@ -1,0 +1,12 @@
+# dcg (Destructive Command Guard) 個人設定
+# Antigravity の個人プラグイン経由で呼び出すため、~/.claude/settings.json への自動書換を無効化。
+
+[general]
+self_heal_hook = false
+fail_closed = true
+
+[packs]
+enabled = [
+  "platform.github",
+  "containers.docker",
+]

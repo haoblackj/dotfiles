@@ -1,0 +1,6 @@
+{
+  "name": "personal-harness",
+  "displayName": "Personal Harness",
+  "version": "1.0.0",
+  "description": "Personal safety hooks (dcg, trash-put, GitHub repo/bot guards, image boundary) and minimal orchestrator charter for Antigravity."
+}

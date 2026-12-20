@@ -1,0 +1,51 @@
+{
+  "personal-safety": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/home/yagu001/.local/bin/dcg",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 ./scripts/agy-hook-bridge.py ~/.claude/hooks/route-deletes-to-trash.sh",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 ./scripts/agy-hook-bridge.py --fail-closed ~/.claude/hooks/guard-gh-target-repo.py",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "python3 ./scripts/agy-gh-bot-inject.py",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*[Gg]it[Hh]ub.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/agy-hook-bridge.py --fail-closed ~/.claude/hooks/guard-gh-target-repo.py",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "read_file|mcp__comfyui__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/agy-hook-bridge.py --fail-closed --allow-if-missing ~/.local/share/claude-private/hooks/guard-image-read.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

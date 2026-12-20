@@ -1,0 +1,17 @@
+{
+  "entries": [
+    {
+      "path": "~/.local/share/chezmoi/skills",
+      "exclude": [
+        "bg-progress",
+        "codex-delegate",
+        "decision-required",
+        "interactive-verify",
+        "issue-link",
+        "japanese-guard",
+        "lesson-promotion",
+        "settings-symlink-guard"
+      ]
+    }
+  ]
+}
