@@ -292,6 +292,13 @@ class InjectTest(unittest.TestCase):
             "bash -c '/usr/bin/gh pr list'",
             "ls\n/usr/bin/gh pr list",
             "if true; then /usr/bin/gh pr list; fi",
+            # 2026-12-21 の Codex 第 2 回再監査: if 等の直後、パス付きの前置き、コメント内の例外語。
+            "if /usr/bin/gh pr list; then :; fi",
+            "while /usr/bin/gh pr list; do :; done",
+            "/usr/bin/env /usr/bin/gh pr list",
+            "/usr/bin/timeout 5 /usr/bin/gh pr list",
+            "/usr/bin/gh pr list # AGY_GH_USE_PERSONAL=1",
+            "/usr/bin/gh pr list\n# AGY_GH_USE_PERSONAL=1",
         ):
             with self.subTest(command=command):
                 out = self.decide(command)
@@ -301,7 +308,9 @@ class InjectTest(unittest.TestCase):
     def test_not_denied(self):
         for command in ("/path/to/gh-helper run", "echo /usr/bin/gh", "ls -la /usr/bin/gh",
                         "cat ~/.config/gh/hosts.yml", "which gh", "git -C /r/gh status",
-                        "AGY_GH_USE_PERSONAL=1 /usr/bin/gh auth status"):
+                        "AGY_GH_USE_PERSONAL=1 /usr/bin/gh auth status",
+                        "AGY_GH_USE_PERSONAL=1 /usr/bin/gh auth status # 本人で確認",
+                        "echo '#'; AGY_GH_USE_PERSONAL=1 /usr/bin/gh auth status"):
             with self.subTest(command=command):
                 self.assertNotEqual(self.decide(command).get("decision"), "deny")
 
@@ -351,14 +360,16 @@ class LiveBotTokenTest(unittest.TestCase):
             proc = run_group(
                 ["bash", "-c", "set -x; gh api /installation/repositories --jq .total_count; env"],
                 wrapped, 60, tmp)
-            self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
+            # 失敗の文面へ token を出さない（2026-12-21 の Codex 第 2 回再監査）。assertNotIn や
+            # 行のリストを渡す assertFalse は、失敗したとき比べた文字列をそのままトレースバックへ書く。
+            self.assertEqual(proc.returncode, 0, re.sub(r"gh[a-z]_\w+", "<redacted>", proc.stderr[-500:]))
             first, *rest = proc.stdout.splitlines()
             self.assertGreater(int(first), 0)
-            self.assertFalse([line for line in rest if line.startswith("GH_TOKEN=")])
+            self.assertFalse(any(line.startswith("GH_TOKEN=") for line in rest), "GH_TOKEN leaked to env")
             real_token = subprocess.run([str(REAL_TOKEN_SCRIPT), "token"], capture_output=True,
                                         text=True, env=env, timeout=60).stdout.strip()
-            self.assertTrue(real_token)
-            self.assertNotIn(real_token, proc.stdout + proc.stderr)
+            self.assertTrue(real_token, "real bot token is empty")
+            self.assertFalse(real_token in (proc.stdout + proc.stderr), "real bot token leaked to output")
 
 
 if __name__ == "__main__":

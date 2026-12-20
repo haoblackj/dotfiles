@@ -191,20 +191,22 @@ def interpret(resp) -> tuple[object, str]:
 
 
 def bridge(opts) -> None:
-    target = Path(os.path.expanduser(opts.target))
-    if not target.is_file():
-        if opts.allow_if_missing:
-            emit({})
-        raise BridgeError(f"フックが見つかりません: {target}")
-
+    # 入力の検証は対象の存在の確認より先に行う。--allow-if-missing でも壊れた入力や args の null を
+    # {} で通さないため（2026-12-21 の Codex 第 2 回再監査）。
     try:
         agy_payload = json.loads(sys.stdin.read())
     except ValueError as exc:
         raise BridgeError(f"入力 JSON の解析に失敗しました: {exc}") from None
     if not isinstance(agy_payload, dict):
         raise BridgeError("入力 JSON がオブジェクトではありません")
-
     claude_payload = translate_input(agy_payload, opts.fail_closed)
+
+    target = Path(os.path.expanduser(opts.target))
+    if not target.is_file():
+        if opts.allow_if_missing:
+            emit({})
+        raise BridgeError(f"フックが見つかりません: {target}")
+
     proc = run_hook(build_command(target), json.dumps(claude_payload, ensure_ascii=False), opts.timeout)
 
     if proc.returncode != 0:

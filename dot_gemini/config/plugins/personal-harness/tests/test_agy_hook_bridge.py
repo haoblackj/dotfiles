@@ -349,6 +349,18 @@ class FailClosedTest(BridgeBase):
                                      "--allow-if-missing", target=missing)
         self.assertEqual((rc, out), (0, {}))
 
+    def test_missing_target_still_validates_input(self):
+        # 2026-12-21 の Codex 第 2 回再監査: 対象が無いときも入力を先に検証する。
+        # 以前は存在の確認が先で、壊れた入力でも --allow-if-missing の {} が返っていた。
+        missing = self.dir / "nope.py"
+        for stdin in ({"toolCall": {"name": "read_file", "args": None}}, "not json"):
+            with self.subTest(stdin=stdin):
+                rc, out, _ = self.run_bridge(stdin, "--fail-closed", "--allow-if-missing", target=missing)
+                self.assertEqual((rc, out["decision"]), (0, "deny"))
+        rc, out, _ = self.run_bridge(payload("read_file", {"Path": "/w/a.png"}), "--fail-closed",
+                                     "--allow-if-missing", target=missing)
+        self.assertEqual((rc, out), (0, {}))
+
 
 class DecisionMappingTest(BridgeBase):
     def decide(self, body, *opts):
