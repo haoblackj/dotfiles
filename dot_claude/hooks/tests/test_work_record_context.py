@@ -361,6 +361,36 @@ class PromptTest(Base):
         self.assertIn("中立見出し", out)
         self.assertIn("次の一手を確認", out)
 
+    # 新旧の見出しが混在する記録では、順序に依らず新見出しだけを使う（prts の record.parse と同じ）。
+    # 経緯: 2026-12-21 の Codex 監査 Medium 5。prts は両方の本文を連結していた。
+    MIXED = "---\ntitle: 混在\nstatus: active\n---\n\n{first}\n\n{second}\n\n## リーダーに決めてほしいこと\n- なし\n"
+    NEW = "## 次にすること\n- 新見出しの一手"
+    OLD = "## 次に Claude がすること\n- 旧見出しの一手"
+
+    def write_mixed(self, first, second):
+        d = self.root / "docs" / "work"
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / "mixed.md"
+        p.write_text(self.MIXED.format(first=first, second=second), encoding="utf-8")
+        return p
+
+    def test_mixed_headings_prefer_new_in_either_order(self):
+        for first, second in ((self.NEW, self.OLD), (self.OLD, self.NEW)):
+            with self.subTest(first=first.splitlines()[0]):
+                p = self.write_mixed(first, second)
+                [rec] = [r for r in mod.records(str(self.root)) if r["path"] == str(p)]
+                self.assertEqual(rec["next"], "新見出しの一手")
+
+    def test_empty_new_heading_does_not_fall_back_to_old(self):
+        p = self.write_mixed("## 次にすること\n", self.OLD)
+        [rec] = [r for r in mod.records(str(self.root)) if r["path"] == str(p)]
+        self.assertEqual(rec["next"], "")
+
+    def test_old_heading_alone_is_still_read(self):
+        p = self.write_mixed(self.OLD, "## 残っていること\n- なし")
+        [rec] = [r for r in mod.records(str(self.root)) if r["path"] == str(p)]
+        self.assertEqual(rec["next"], "旧見出しの一手")
+
 
 if __name__ == "__main__":
     unittest.main()

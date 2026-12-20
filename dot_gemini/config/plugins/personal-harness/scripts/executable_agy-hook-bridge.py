@@ -2,16 +2,42 @@
 """Antigravity PreToolUse の入出力を既存 Claude Code フックへ橋渡しする薄いアダプタ。
 
 既存の ~/.claude/hooks/* を無改変のまま共有し、判定ロジックの二重管理を防ぐ。
-Antigravity のユーザー定義 PreToolUse は非 0 終了や不正 JSON で fail-open になるため、
---fail-closed 指定時はあらゆる異常時に exit 0 + {"decision":"deny"} を返す。
+Antigravity のユーザー定義 PreToolUse は非 0 終了、タイムアウト、不正 JSON、未知の decision で
+fail-open になる（agy 1.6.1 の組み込み文書「Error Handling」）。そのため --fail-closed 指定時は、
+入力の不正、toolCall の欠落、MCP のサーバ名とツール名の解析不能、フックの非 0 終了、
+タイムアウト、不正 JSON、未知の decision のすべてで exit 0 + {"decision":"deny"} を返す。
+
+MCP の名前（2026-12-21 の Codex 監査 High 1）:
+  Antigravity は MCP の呼び出しを call_mcp_tool（引数 ServerName / ToolName / Arguments。
+  agy 1.6.1 の CallMcpToolConverter の JSON スキーマで確認）か mcp_<server>_<tool> で出す。
+  手順の種類から作る名前（CORTEX_STEP_TYPE_MCP_TOOL → mcp_tool）で来る場合にも備える。
+  どれも Claude Code の mcp__<server>__<tool> と引数の dict へ揃えてから既存のガードへ渡す。
+  mcp_<server>_<tool> は最初の _ でサーバ名を切る。サーバ名に _ を含むと残りがツール名側へ
+  寄るが、guard-gh-target-repo.py は名前全体で github を、末尾で書き込みの語を探すので、
+  書き込みの判定は落ちない。
 """
 
 import argparse
 import json
 import os
+import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
+
+# 外側の hooks.json の timeout（10 秒）より十分短くする。外側が先に切れると fail-open になるため
+# （2026-12-21 の Codex 監査 High 2。以前の既定 25 秒は外側 10 秒を超えていた）。
+DEFAULT_TIMEOUT = 7
+
+KNOWN_DECISIONS = {None, "", "allow", "deny", "block", "ask", "force_ask"}
+MCP_PASSTHROUGH = re.compile(r"^mcp__[^_].*__.+$")
+MCP_SINGLE = re.compile(r"^mcp_([^_]+)_(.+)$")
+MCP_CALL_NAMES = {"call_mcp_tool", "mcp_tool"}
+
+
+class BridgeError(Exception):
+    """fail-closed のときに deny へ倒す異常。"""
 
 
 def emit(obj: dict) -> None:
@@ -25,12 +51,57 @@ def fail_or_allow(fail_closed: bool, reason: str) -> None:
     emit({})
 
 
+def _first(args: dict, *keys):
+    for key in keys:
+        if key in args:
+            return args[key]
+    return None
+
+
+def _mcp_arguments(raw) -> dict:
+    if raw is None:
+        return {}
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) if raw.strip() else {}
+        except ValueError as exc:
+            raise BridgeError(f"MCP の Arguments が JSON ではありません: {exc}") from None
+    if not isinstance(raw, dict):
+        raise BridgeError("MCP の Arguments がオブジェクトではありません")
+    return raw
+
+
+def translate_mcp(name: str, args: dict) -> tuple[str, dict] | None:
+    """MCP の呼び出しなら (mcp__<server>__<tool>, 引数) を返す。MCP でなければ None。"""
+    if name in MCP_CALL_NAMES:
+        server = _first(args, "ServerName", "serverName", "server_name", "server")
+        tool = _first(args, "ToolName", "toolName", "tool_name", "tool")
+        if not (isinstance(server, str) and server.strip() and isinstance(tool, str) and tool.strip()):
+            raise BridgeError(f"{name} のサーバ名とツール名を解析できません")
+        arguments = _mcp_arguments(_first(args, "Arguments", "arguments", "args"))
+        return f"mcp__{server.strip()}__{tool.strip()}", arguments
+    if MCP_PASSTHROUGH.match(name):
+        return name, args
+    if name.startswith("mcp_"):
+        m = MCP_SINGLE.match(name)
+        if not m:
+            raise BridgeError(f"MCP のツール名 {name} からサーバ名とツール名を解析できません")
+        return f"mcp__{m.group(1)}__{m.group(2)}", args
+    return None
+
+
 def translate_input(agy_payload: dict) -> dict:
-    tc = agy_payload.get("toolCall") or {}
-    name = str(tc.get("name") or "")
-    args = tc.get("args") or {}
-    if not isinstance(args, dict):
+    tc = agy_payload.get("toolCall")
+    if not isinstance(tc, dict):
+        raise BridgeError("toolCall が無いかオブジェクトではありません")
+    name = tc.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise BridgeError("toolCall.name が空か文字列ではありません")
+    args = tc.get("args")
+    if args is None:
         args = {}
+    if not isinstance(args, dict):
+        raise BridgeError("toolCall.args がオブジェクトではありません")
 
     cwd = args.get("Cwd") or agy_payload.get("cwd") or os.getcwd()
     session_id = agy_payload.get("conversationId") or ""
@@ -42,12 +113,12 @@ def translate_input(agy_payload: dict) -> dict:
         claude_tool = "Read"
         claude_input = {"file_path": str(args.get("Path") or "")}
     else:
-        claude_tool = name
-        claude_input = args
+        mcp = translate_mcp(name, args)
+        claude_tool, claude_input = mcp if mcp else (name, args)
 
     return {
         "session_id": session_id,
-        "cwd": cwd,
+        "cwd": str(cwd),
         "hook_event_name": "PreToolUse",
         "tool_name": claude_tool,
         "tool_input": claude_input,
@@ -63,74 +134,109 @@ def build_command(target: Path) -> list[str]:
     return [str(target)]
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--fail-closed", action="store_true")
-    parser.add_argument("--allow-if-missing", action="store_true")
-    parser.add_argument("--timeout", type=int, default=25)
-    parser.add_argument("target")
-    opts, _ = parser.parse_known_args()
+def run_hook(cmd: list[str], stdin_text: str, timeout: int) -> subprocess.CompletedProcess:
+    # 新しいプロセスグループで起動し、タイムアウト時はグループごと止める。
+    # subprocess.run の kill は子だけを止め、パイプを握った孫の終わりを待ち続けるため使わない。
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate(stdin_text, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            proc.communicate(timeout=1)
+        except Exception:
+            pass
+        raise BridgeError(f"フックがタイムアウトしました（{timeout} 秒）") from None
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
+
+def interpret(resp) -> tuple[object, str]:
+    if not isinstance(resp, dict):
+        raise BridgeError("フック出力がオブジェクトではありません")
+    if "hookSpecificOutput" in resp:
+        hso = resp["hookSpecificOutput"]
+        if not isinstance(hso, dict):
+            raise BridgeError("hookSpecificOutput がオブジェクトではありません")
+        dec = hso.get("permissionDecision")
+        reason = hso.get("permissionDecisionReason") or ""
+    else:
+        dec = resp.get("decision")
+        reason = resp.get("reason") or ""
+    if dec is not None and not isinstance(dec, str):
+        raise BridgeError(f"decision が文字列ではありません: {dec!r}")
+    if dec not in KNOWN_DECISIONS:
+        raise BridgeError(f"未知の decision です: {dec!r}")
+    return dec, str(reason)
+
+
+def bridge(opts) -> None:
     target = Path(os.path.expanduser(opts.target))
     if not target.is_file():
         if opts.allow_if_missing:
             emit({})
-        fail_or_allow(opts.fail_closed, f"[personal-harness] フックが見つかりません: {target}")
+        raise BridgeError(f"フックが見つかりません: {target}")
 
     try:
-        agy_payload = json.load(sys.stdin)
-        if not isinstance(agy_payload, dict):
-            raise ValueError("stdin payload is not a JSON object")
-    except Exception as exc:
-        fail_or_allow(opts.fail_closed, f"[personal-harness] 入力 JSON の解析に失敗しました: {exc}")
+        agy_payload = json.loads(sys.stdin.read())
+    except ValueError as exc:
+        raise BridgeError(f"入力 JSON の解析に失敗しました: {exc}") from None
+    if not isinstance(agy_payload, dict):
+        raise BridgeError("入力 JSON がオブジェクトではありません")
 
     claude_payload = translate_input(agy_payload)
-    cmd = build_command(target)
-
-    try:
-        proc = subprocess.run(
-            cmd,
-            input=json.dumps(claude_payload, ensure_ascii=False),
-            capture_output=True,
-            text=True,
-            timeout=opts.timeout,
-        )
-    except Exception as exc:
-        fail_or_allow(opts.fail_closed, f"[personal-harness] フック実行エラー ({target.name}): {exc}")
+    proc = run_hook(build_command(target), json.dumps(claude_payload, ensure_ascii=False), opts.timeout)
 
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()[:300]
-        fail_or_allow(
-            opts.fail_closed,
-            f"[personal-harness] フックが異常終了しました ({target.name}, exit={proc.returncode}): {detail}",
-        )
+        raise BridgeError(f"フックが異常終了しました ({target.name}, exit={proc.returncode}): {detail}")
 
     out = proc.stdout.strip()
     if not out:
         emit({})
-
     try:
         resp = json.loads(out)
-    except Exception as exc:
-        fail_or_allow(opts.fail_closed, f"[personal-harness] フック出力の JSON 解析に失敗 ({target.name}): {exc}")
+    except ValueError as exc:
+        raise BridgeError(f"フック出力の JSON 解析に失敗 ({target.name}): {exc}") from None
 
-    hso = resp.get("hookSpecificOutput") if isinstance(resp, dict) else None
-    if isinstance(hso, dict):
-        dec = hso.get("permissionDecision")
-        reason = hso.get("permissionDecisionReason") or ""
-    elif isinstance(resp, dict):
-        dec = resp.get("decision")
-        reason = resp.get("reason") or ""
-    else:
-        dec = None
-        reason = ""
-
+    dec, reason = interpret(resp)
     if dec in ("deny", "block"):
-        emit({"decision": "deny", "reason": str(reason or f"Blocked by {target.name}")})
+        emit({"decision": "deny", "reason": reason or f"Blocked by {target.name}"})
     if dec in ("ask", "force_ask"):
-        emit({"decision": dec, "reason": str(reason)})
-
+        emit({"decision": dec, "reason": reason})
     emit({})
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--fail-closed", action="store_true")
+    parser.add_argument("--allow-if-missing", action="store_true")
+    parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
+    parser.add_argument("target")
+    try:
+        opts, _ = parser.parse_known_args()
+    except SystemExit:
+        # 引数の誤りでも非 0 終了で fail-open にしない。--fail-closed の有無は argv から読む。
+        fail_or_allow("--fail-closed" in sys.argv, "[personal-harness] ブリッジの引数が不正です")
+        return
+
+    try:
+        bridge(opts)
+    except SystemExit:
+        raise
+    except BridgeError as exc:
+        fail_or_allow(opts.fail_closed, f"[personal-harness] {exc}")
+    except Exception as exc:  # 想定外の例外でも非 0 終了で fail-open にしない
+        fail_or_allow(opts.fail_closed, f"[personal-harness] ブリッジ内部エラー: {type(exc).__name__}: {exc}")
 
 
 if __name__ == "__main__":

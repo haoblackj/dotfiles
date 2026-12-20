@@ -8,7 +8,12 @@
 minversion = "9"
 strict = true
 
-testpaths = ["dot_claude/hooks/tests", "skills/research-design/tests"]
+# personal-harness は Antigravity のフック（2026-12-21 の Codex 監査の回帰テストを置いた）。
+testpaths = [
+    "dot_claude/hooks/tests",
+    "skills/research-design/tests",
+    "dot_gemini/config/plugins/personal-harness/tests",
+]
 
 # **`pythonpath` は置かない。**このリポジトリのテストはどれも
 # importlib.util で対象を自前に読み込んでおり、素の兄弟 import に

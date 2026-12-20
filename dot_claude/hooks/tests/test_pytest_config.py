@@ -17,7 +17,11 @@ REPO_ROOT = os.path.dirname(
 PYPROJECT = os.path.join(REPO_ROOT, "pyproject.toml")
 
 # このリポジトリのテストは、対象のコードの隣のディレクトリに置く。
-EXPECTED_TESTPATHS = ["dot_claude/hooks/tests", "skills/research-design/tests"]
+EXPECTED_TESTPATHS = [
+    "dot_claude/hooks/tests",
+    "skills/research-design/tests",
+    "dot_gemini/config/plugins/personal-harness/tests",
+]
 
 
 def _load(path):

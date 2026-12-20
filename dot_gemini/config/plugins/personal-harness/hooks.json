@@ -11,12 +11,12 @@
           },
           {
             "type": "command",
-            "command": "python3 ./scripts/agy-hook-bridge.py ~/.claude/hooks/route-deletes-to-trash.sh",
+            "command": "python3 ./scripts/agy-hook-bridge.py --timeout 7 ~/.claude/hooks/route-deletes-to-trash.sh",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "python3 ./scripts/agy-hook-bridge.py --fail-closed ~/.claude/hooks/guard-gh-target-repo.py",
+            "command": "python3 ./scripts/agy-hook-bridge.py --fail-closed --timeout 25 ~/.claude/hooks/guard-gh-target-repo.py",
             "timeout": 30
           },
           {
@@ -27,21 +27,21 @@
         ]
       },
       {
-        "matcher": "mcp__.*[Gg]it[Hh]ub.*",
+        "matcher": "call_mcp_tool|mcp_tool|mcp_.*[Gg]it[Hh]ub.*",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ./scripts/agy-hook-bridge.py --fail-closed ~/.claude/hooks/guard-gh-target-repo.py",
+            "command": "python3 ./scripts/agy-hook-bridge.py --fail-closed --timeout 25 ~/.claude/hooks/guard-gh-target-repo.py",
             "timeout": 30
           }
         ]
       },
       {
-        "matcher": "read_file|mcp__comfyui__.*",
+        "matcher": "read_file|call_mcp_tool|mcp_tool|mcp_.*[Cc]omfy[Uu][Ii].*",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ./scripts/agy-hook-bridge.py --fail-closed --allow-if-missing ~/.local/share/claude-private/hooks/guard-image-read.py",
+            "command": "python3 ./scripts/agy-hook-bridge.py --fail-closed --allow-if-missing --timeout 7 ~/.local/share/claude-private/hooks/guard-image-read.py",
             "timeout": 10
           }
         ]

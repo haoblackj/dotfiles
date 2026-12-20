@@ -60,6 +60,17 @@ def section(text: str, name: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+def next_section(text: str) -> str:
+    """「次にすること」の本文。新見出しがあれば（空でも）それだけを使い、無いときだけ旧見出しを読む。
+
+    prts の record.parse と同じ規則（2026-12-21 の Codex 監査 Medium 5）。新見出しの本文が空のとき
+    旧見出しへ落ちると、prts の画面と食い違うため、本文ではなく見出しの有無で選ぶ。
+    """
+    if re.search(r"^## 次にすること\s*$", text, re.M):
+        return section(text, "次にすること")
+    return section(text, "次に Claude がすること")
+
+
 def pending(text: str) -> int:
     body = section(text, "リーダーに決めてほしいこと")
     plain = re.sub(r"^\s*[-*]\s*", "", body, flags=re.M).strip()
@@ -94,7 +105,7 @@ def records(root: str) -> list[dict]:
                 "path": str(p),
                 "title": fm.get("title") or p.stem,
                 "status": fm.get("status") or "active",
-                "next": first_line(section(text, "次にすること") or section(text, "次に Claude がすること")),
+                "next": first_line(next_section(text)),
                 "pending": pending(text),
                 "mtime": p.stat().st_mtime,
             }
