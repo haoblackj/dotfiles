@@ -50,13 +50,7 @@
                     "name": "Primary-5",
                     "layout": "HorizontalStack"
                 }
-            ],
-            "work_area_offset": {
-                "left": 0,
-                "top": 40,
-                "right": 0,
-                "bottom": 40
-            }
+            ]
         },
         {
             "workspaces": [
@@ -80,13 +74,7 @@
                     "name": "Secondary-5",
                     "layout": "VerticalStack"
                 }
-            ],
-            "work_area_offset": {
-                "left": 0,
-                "top": 40,
-                "right": 0,
-                "bottom": 40
-            }
+            ]
         },
         {
             "workspaces": [
@@ -110,13 +98,7 @@
                     "name": "Tertiary-5",
                     "layout": "VerticalStack"
                 }
-            ],
-            "work_area_offset": {
-                "left": 0,
-                "top": 40,
-                "right": 0,
-                "bottom": 40
-            }
+            ]
         }
     ],
     "ignore_rules": [

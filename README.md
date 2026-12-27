@@ -182,7 +182,7 @@ obsidian.nvim を使わないマシンで lazy.nvim がロックファイルを�
 ## Windows 側
 
 Windows ネイティブの chezmoi で同じソースを apply すると、`%USERPROFILE%\.wslconfig`、komorebi / whkd / zebar / yasb / glazewm の設定、Windows Terminal の `settings.json`、scoop の alias が着地する。
-`run_onchange_after_50_komorebi-fetch-asc.bat.tmpl` が komorebi の application-specific configuration を取得し、`run_once_after_55_komorebi-zebar-autostart.bat.tmpl` がスタートアップに komorebi（自宅機のみ）と zebar のショートカットを作る。
+`run_onchange_after_50_komorebi-fetch-asc.bat.tmpl` が komorebi の application-specific configuration を取得し、`run_onchange_after_55_komorebi-zebar-autostart.bat.tmpl` がスタートアップに komorebi（自宅機のみ）とステータスバー（自宅機は導入済みの WPF バー、職場機は zebar）のショートカットを作る。
 `.wslconfig` はホスト名が `HIRO-DESKTOP` で始まる機械でだけ `memory=48GB` を出す（経緯は `docs/superpowers/specs/2026-08-12-wslconfig-chezmoi-design.md`）。
 `.wslconfig` は WSL2 の VM 起動時にしか読まれないので、変更後は `wsl --shutdown` が要る。
 
