@@ -401,8 +401,9 @@ curl -s 'http://127.0.0.1:8080/usage?provider=both' | jq .   # serve が値を�
 
 Orca は、`~/.claude/settings.json` に Claude Code のフック（`~/.orca/agent-hooks/` を呼ぶ物。エージェントの状態を Orca へ知らせる）を、`~/.claude/keybindings.json` に `ctrl+alt+g`（Orca のチャット画面）を書く。
 ソースに無いと `chezmoi apply` で消えるので、`linked/claude/settings.json` と `dot_claude/keybindings.json` に取り込んである。手で直さず、Orca を上げて書き換わったら取り込み直す。
-`env` の `CLAUDE_CODE_ENABLE_TODO_TOOLS` と CLAUDE.md の「Orca のサイドバーへのタスク」は、Orca のプラグイン Milestone がタスクの進捗のカードを出すための物。
-次の作業の候補（`next` のブロック）の決まりは、Orca の外でも Claude Code の Mod が読んで帯のボタンにするので、CLAUDE.md の「コミュニケーション」の節に置いてある。
+`env` の `CLAUDE_CODE_ENABLE_TODO_TOOLS` は残す。長時間の処理や並行作業で Claude Code のタスクを使い、同じ目的の各手順に同じ短い `metadata.goal` を付ける。ツールの呼出回数や手順数を条件にしない。
+次の作業のカードは希望時だけ。必要な判断、待機の理由、失敗や復旧の案内は会話で伝える。任意のカードは応答末尾の `next` フェンスに label、prompt、reason のある JSON 配列を1行で書く。Orca の Milestone と端末の Mod は残す。
+起動時の指示も本人版 Milestone（wsl-host）で合わせる。旧会話には以前の指示が残り得る。個別設定や Remote Control を使っている会話を一括で再起動しない。
 
 ### クラウドセッション（Claude Code on the web）
 
