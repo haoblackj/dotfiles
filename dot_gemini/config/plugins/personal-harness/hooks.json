@@ -11,7 +11,7 @@
           },
           {
             "type": "command",
-            "command": "python3 ./scripts/agy-hook-bridge.py --timeout 7 ~/.claude/hooks/route-deletes-to-trash.sh",
+            "command": "if result=$(/usr/bin/timeout -k 0.3 8 /usr/bin/python3 -I -B ./scripts/agy-hook-bridge.py --fail-closed --checked trash --timeout 7 ~/.claude/hooks/route-deletes-to-trash.sh) && [ \"$result\" = '{}' ]; then printf '%s\\n' '{}'; else printf '%s\\n' '{\"decision\": \"deny\", \"reason\": \"削除または検査異常です。退避には trash-put を使い、検査異常なら復旧を待ってください。\"}'; fi",
             "timeout": 10
           },
           {
@@ -41,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ./scripts/agy-hook-bridge.py --fail-closed --allow-if-missing --timeout 7 ~/.local/share/claude-private/hooks/guard-image-read.py",
+            "command": "if result=$(/usr/bin/timeout -k 0.3 8 /usr/bin/python3 -I -B ./scripts/agy-hook-bridge.py --fail-closed --checked image --timeout 7 ~/.local/share/claude-private/hooks/guard-image-read.py) && [ \"$result\" = '{}' ]; then printf '%s\\n' '{}'; else printf '%s\\n' '{\"decision\": \"deny\", \"reason\": \"対象画像の読取禁止、または検査異常です。検査不能なら復旧を待ってください。\"}'; fi",
             "timeout": 10
           }
         ]

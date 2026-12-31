@@ -179,7 +179,8 @@
       {
         "hooks": [
           {
-            "command": "bash \"$HOME/.claude/hooks/route-deletes-to-trash.sh\"",
+            "command": "/usr/bin/python3 -I -B -c 'import runpy,sys; result=runpy.run_path(sys.argv[1])[\"check\"](sys.argv[2]); sys.exit(0 if type(result) is bool else 2)' \"$HOME/.claude/hooks/pretool.py\" trash",
+            "onFailure": "block",
             "timeout": 10,
             "type": "command"
           }
@@ -189,7 +190,9 @@
       {
         "hooks": [
           {
-            "command": "bash \"$HOME/.claude/hooks/guard-destructive-git.sh\"",
+            "command": "/usr/bin/python3 -I -B -c 'import runpy,sys; result=runpy.run_path(sys.argv[1])[\"check\"](sys.argv[2]); sys.exit(0 if type(result) is bool else 2)' \"$HOME/.claude/hooks/pretool.py\" git",
+            "onFailure": "block",
+            "timeout": 10,
             "type": "command"
           }
         ],
@@ -250,7 +253,7 @@
       {
         "hooks": [
           {
-            "command": "f=\"$HOME/.local/share/claude-private/hooks/guard-image-read.py\"; [ ! -f \"$f\" ] || python3 \"$f\"",
+            "command": "/usr/bin/python3 -I -B -c 'import runpy,sys; result=runpy.run_path(sys.argv[1])[\"check\"](sys.argv[2]); sys.exit(0 if type(result) is bool else 2)' \"$HOME/.claude/hooks/pretool.py\" image",
             "onFailure": "block",
             "timeout": 10,
             "type": "command"

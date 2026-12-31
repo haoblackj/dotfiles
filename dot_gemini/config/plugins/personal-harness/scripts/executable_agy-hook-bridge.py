@@ -190,24 +190,60 @@ def interpret(resp) -> tuple[object, str]:
     return dec, str(reason)
 
 
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise BridgeError("入力のキーが重複しています")
+    return obj
+
+
 def bridge(opts) -> None:
     # 入力の検証は対象の存在の確認より先に行う。--allow-if-missing でも壊れた入力や args の null を
     # {} で通さないため（2026-12-21 の Codex 第 2 回再監査）。
     try:
-        agy_payload = json.loads(sys.stdin.read())
+        agy_payload = json.loads(sys.stdin.read(), object_pairs_hook=unique if opts.checked else None)
     except ValueError as exc:
         raise BridgeError(f"入力 JSON の解析に失敗しました: {exc}") from None
     if not isinstance(agy_payload, dict):
         raise BridgeError("入力 JSON がオブジェクトではありません")
     claude_payload = translate_input(agy_payload, opts.fail_closed)
 
+    if opts.checked:
+        name = claude_payload["tool_name"]
+        if opts.checked == "image" and name.startswith("mcp__") and not name.startswith("mcp__comfyui__"):
+            emit({})  # 関係のない MCP は画像の検査対象外
+        if opts.checked == "trash" and name != "Bash":
+            raise BridgeError("対象が違います")
+        if opts.checked == "image":
+            cwd = agy_payload.get("cwd")
+            if not isinstance(cwd, str) or not os.path.isabs(cwd) or not Path(cwd).is_dir():
+                raise BridgeError("画像の作業先が未確認です")
+            claude_payload["cwd"] = cwd
+        field = {"Bash": "CommandLine", "Read": "Path"}.get(name)
+        if field and not isinstance(agy_payload["toolCall"]["args"].get(field), str):
+            raise BridgeError("入力の型が不正です")
+
     target = Path(os.path.expanduser(opts.target))
     if not target.is_file():
-        if opts.allow_if_missing:
+        if opts.allow_if_missing and not opts.checked:
             emit({})
         raise BridgeError(f"フックが見つかりません: {target}")
 
-    proc = run_hook(build_command(target), json.dumps(claude_payload, ensure_ascii=False), opts.timeout)
+    if opts.checked:
+        # Claude 用と同じ検査を同じ入口で実行。成功は通常判定へ返すだけ。
+        cmd = ["/usr/bin/python3", "-I", "-B", "-c",
+               'import runpy,sys,pathlib; p=runpy.run_path(sys.argv[1]); k=sys.argv[2]; '
+               'result=None if pathlib.Path.home()/p["POLICY"][k][0] != pathlib.Path(sys.argv[3]) '
+               'else p["check"](k); print("checked") if result is True else sys.exit(2)',
+               str(Path.home() / ".claude/hooks/pretool.py"), opts.checked, str(target)]
+    else:
+        cmd = build_command(target)
+    proc = run_hook(cmd, json.dumps(claude_payload, ensure_ascii=False), opts.timeout)
+
+    if opts.checked:
+        if proc.returncode == 0 and not proc.stderr and proc.stdout == "checked\n":
+            emit({})
+        raise BridgeError("検査が許容した応答ではありません")
 
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()[:300]
@@ -232,6 +268,7 @@ def bridge(opts) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--fail-closed", action="store_true")
+    parser.add_argument("--checked", choices=("trash", "image"))
     parser.add_argument("--allow-if-missing", action="store_true")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     parser.add_argument("target")
@@ -247,8 +284,12 @@ def main() -> None:
     except SystemExit:
         raise
     except BridgeError as exc:
+        if opts.checked:
+            emit({"decision": "deny", "reason": "対象の検査が完了しませんでした。登録と検査本体を確認してください。"})
         fail_or_allow(opts.fail_closed, f"[personal-harness] {exc}")
     except Exception as exc:  # 想定外の例外でも非 0 終了で fail-open にしない
+        if opts.checked:
+            emit({"decision": "deny", "reason": "検査を開始できませんでした。"})
         fail_or_allow(opts.fail_closed, f"[personal-harness] ブリッジ内部エラー: {type(exc).__name__}: {exc}")
 
 

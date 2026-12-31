@@ -29,8 +29,13 @@
 
 set -uo pipefail
 
-command=$(jq -r '.tool_input.command // ""')
-[[ -z "$command" ]] && exit 0
+# 登録経路は検証済みのコマンドを NUL まで読み取る。従来の直接呼出は JSON。
+if [[ ${CLAUDE_RECEIPT-} == git ]]; then
+  IFS= read -r -d '' command || exit 2
+else
+  command=$(jq -er '.tool_input.command | select(type == "string" and length > 0)') || exit 2
+fi
+[[ -n "${command//[[:space:]]/}" ]] || exit 2
 
 # トークン列に長形オプションが完全一致で含まれるか。`--` 以降は見ない。
 has_long() {
@@ -158,25 +163,27 @@ analyze() {
 }
 
 hit=""
-# 末尾の tr ';&|()\n' の重複指摘(SC2020)はこのwhileループ全体(の入力側の
-# プロセス置換)に対するものなので、ディレクティブはループの先頭に置く。
-# shellcheck disable=SC2020
-while IFS= read -r seg; do
-  [[ -z "${seg//[[:space:]]/}" ]] && continue
-  read -r -a toks <<< "$seg"
+# 外部 tr とプロセス置換を使わず同じ区切りで分割する。末尾まで読めたか確認。
+mapfile -t segments <<< "${command//[;&|()]/$'\n'}"$'\n.' || exit 2
+[[ "${segments[-1]-}" == . ]] || exit 2
+unset 'segments[-1]'
+for seg in "${segments[@]}"; do
+  read -r -a toks <<< "$seg" || exit 2
   (( ${#toks[@]} )) || continue
   if reason=$(analyze "${toks[@]}"); then
+    [[ -n "$reason" ]] || exit 2
     hit="$reason"
     break
+  else
+    [[ $? == 1 && -z "$reason" ]] || exit 2
   fi
-# 末尾の改行は必須。無いと最後のセグメントを read が拾わず、単一コマンド
-# （`git reset --hard` そのもの）が丸ごと素通りする。
-# tr のSET2の重複(SC2020、ループ先頭で除外済み)を指摘しているが、SET2が
-# 短ければ最後の文字が埋め草として繰り返される仕様上、'\n' 1文字だけに
-# 詰めても挙動は同一(確認済み)。破壊的git操作を止めるフックなので、
-# 動作確認済みのこの記述は変更しない。
-done < <(printf '%s\n' "$command" | tr ';&|()\n' '\n\n\n\n\n\n')
+done
 
+if [[ ${CLAUDE_RECEIPT-} == git ]]; then
+  if [[ -n "$hit" ]]; then verdict=deny; else verdict=clear; fi
+  printf 'git %s\n' "$verdict" || exit 2
+  exit 0
+fi
 [[ -z "$hit" ]] && exit 0
 
 jq -nc --arg form "$hit" '{
@@ -185,5 +192,5 @@ jq -nc --arg form "$hit" '{
     permissionDecision: "deny",
     permissionDecisionReason: ("破壊的な git 操作(" + $form + ")はフックで止めています。作業結果を復元できない形で消すため、指示の有無にかかわらず実行しません。巻き戻すなら `git restore <path>`(必要なら `git reset --soft`)、ファイルを消すなら `trash-put`、ブランチを消すなら `git branch -d`(未マージなら残す判断をリーダーへ確認)、リモートを直すなら `git push --force-with-lease` ではなく追加コミットで直す方法を先に検討してください。どうしても必要ならリーダーへ理由を示して指示を仰いでください。迂回して同じ操作を別の書き方で実行しないこと。")
   }
-}'
+}' || exit 2
 exit 0
