@@ -3,13 +3,12 @@
 # gh も git の credential helper（!gh auth git-credential）も GH_TOKEN を最優先で使うので、
 # Claude の Bash の環境に installation token を入れるだけで済み、gh や git は包まない。
 #
-#   session  SessionStart フックから呼ぶ。CLAUDE_ENV_FILE に「GH_TOKEN を決める1行」を追記する。
+#   session  SessionStart フックから呼ぶ。CLAUDE_ENV_FILE に認証の判定を追記する。
 #            CLAUDE_ENV_FILE は Bash の実行のたびに読み直されるので（文書に記述が無く、#38 の実測による）、
 #            1時間で切れる token も、長いセッションの途中で作り直される。
 #   token    有効な token を標準出力へ出す。キャッシュが50分を過ぎていれば gh-token で作り直す。
 #
-# 鍵か age の identity が無い環境（クラウドセッションなど）と、token を作れないときは
-# GH_TOKEN を入れず、本人（haoblackj）の名義のまま動く。
+# 発行失敗時は github.com の通常認証に戻さず、ローカルの作業は継続する。
 # Claude Code の中でリーダーが ! で打つ gh と git にも GH_TOKEN が入る（グローバル CLAUDE.md に注意書き）。
 # 設計と決定: haoblackj/dotfiles#38、アプリと鍵の保管: 別の非公開リポジトリの issue
 set -u
@@ -42,17 +41,25 @@ prepare_cache_dir() {
 }
 
 cmd_token() {
-    local token_file="$CACHE_DIR/token" tmp token
+    local issuer token_file tmp token age
+    [ -r "$KEY_AGE" ] && [ -r "$AGE_IDENTITY" ] || return 1
+    # 発行先と設定が異なる場合は共有しない。旧版の共通ファイルは読まない。
+    issuer=$(printf '%s\0' "$APP_ID" "$INSTALLATION_ID" "$KEY_AGE" "$AGE_IDENTITY" \
+        "${CLAUDE_GH_BOT_MINT_CMD:-}" | sha256sum) || return 1
+    [[ "$issuer" =~ ^[[:xdigit:]]{64} ]] || return 1
+    token_file="$CACHE_DIR/token.${issuer:0:64}"
     prepare_cache_dir || return 1
     if [ -f "$token_file" ] && [ ! -L "$token_file" ] && [ -O "$token_file" ] &&
-        [ $(($(date +%s) - $(stat -c %Y "$token_file"))) -lt "$TOKEN_TTL" ]; then
+        [ "$(stat -c %a "$token_file")" = 600 ]; then
+        age=$(( $(date +%s) - $(stat -c %Y "$token_file") ))
         token=$(cat "$token_file")
-        if [ -n "$token" ]; then
+        if (( age >= 0 && age < TOKEN_TTL )) && [[ "$token" == ghs_?* && "$token" != *[[:space:]]* ]]; then
             printf '%s\n' "$token"
             return 0
         fi
     fi
-    token=$(mint_token 2>/dev/null) && [ -n "$token" ] || return 1
+    token=$(mint_token 2>/dev/null) || return 1
+    [[ "$token" == ghs_?* && "$token" != *[[:space:]]* ]] || return 1
     tmp=$(umask 077 && mktemp "$CACHE_DIR/token.XXXXXX") || return 1
     printf '%s\n' "$token" > "$tmp" && mv -f "$tmp" "$token_file" || { rm -f "$tmp"; return 1; }
     printf '%s\n' "$token"
@@ -60,12 +67,34 @@ cmd_token() {
 
 cmd_session() {
     [ -n "${CLAUDE_ENV_FILE:-}" ] || return 0
-    [ -r "$KEY_AGE" ] && [ -r "$AGE_IDENTITY" ] || return 0
     local self
     self=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/$(basename -- "${BASH_SOURCE[0]}")
-    # 読まれるたびに評価させるため、$(...) は書くときに展開しない
-    printf '_gh_bot_t="$(%q token 2>/dev/null)" && [ -n "$_gh_bot_t" ] && export GH_TOKEN="$_gh_bot_t"; unset _gh_bot_t\n' \
-        "$self" >> "$CLAUDE_ENV_FILE"
+    # 成功時の受渡しは従来どおり。失敗したら gh の保存済み本人設定と
+    # Git の次候補（ほかの helper や対話入力）をこの Bash で使わせない。
+    {
+        printf 'if _bot=$(%q token 2>/dev/null) && [[ $_bot == ghs_?* && $_bot != *[[:space:]]* ]]; then\n' "$self"
+        cat <<'BASH'
+    unset GITHUB_TOKEN
+    export GH_TOKEN="$_bot"
+else
+    # 空文字では gh が保存済み資格を探す。明らかに無効な値で止める。
+    unset GITHUB_TOKEN
+    export GH_TOKEN=bot-auth-unavailable GH_PROMPT_DISABLED=1
+    _n=${GIT_CONFIG_COUNT:-0}
+    if [[ $_n =~ ^[0-9]+$ && ${#_n} -lt 10 ]]; then
+        _n=$((10#$_n))
+        export "GIT_CONFIG_KEY_$_n=credential.https://github.com.helper" "GIT_CONFIG_VALUE_$_n="
+        _n=$((_n + 1))
+        export "GIT_CONFIG_KEY_$_n=credential.https://github.com.helper" "GIT_CONFIG_VALUE_$_n=!echo quit=true; :"
+        export GIT_CONFIG_COUNT=$((_n + 1))
+    else
+        export GIT_CONFIG_COUNT=invalid
+    fi
+    unset _n
+fi
+unset _bot
+BASH
+    } >> "$CLAUDE_ENV_FILE"
 }
 
 case "${1:-}" in

@@ -34,8 +34,8 @@ def _plugin_file(folder, name):
 
 INJECT = _plugin_file("scripts", "agy-gh-bot-inject.py")
 WRAPPER = _plugin_file("bin", "gh")
-TOKEN = "BOT-TOKEN-FAKE-7f3a"
-PATH_LINE = 'PATH="$HOME/.gemini/config/plugins/personal-harness/bin:$PATH"\n'
+TOKEN = "ghs_fixture_bot"
+PATH_LINE = 'if [ "${AGY_GH_USE_PERSONAL:-}" = 1 ]; then export AGY_GH_USE_PERSONAL=unconfirmed; fi; PATH="$HOME/.gemini/config/plugins/personal-harness/bin:$PATH"\n'
 REAL_TOKEN_SCRIPT = Path.home() / ".claude" / "hooks" / "gh-bot-token.sh"
 REAL_KEY = Path(os.environ.get(
     "CLAUDE_GH_BOT_KEY",
@@ -111,7 +111,7 @@ class WrapperBase(unittest.TestCase):
 
     def env(self, **extra):
         env = {k: v for k, v in os.environ.items()
-               if k not in ("GH_TOKEN", "AGY_GH_USE_PERSONAL", "SHELLOPTS", "BASH_ENV", "ENV")}
+               if k not in ("GH_TOKEN", "GITHUB_TOKEN", "AGY_GH_USE_PERSONAL", "SHELLOPTS", "BASH_ENV", "ENV")}
         env.update(HOME=str(self.home), PATH=self.base_path, RECORD=str(self.record),
                    XDG_RUNTIME_DIR=str(Path(self.tmp.name) / "run"))
         env.update(extra)
@@ -225,10 +225,26 @@ class WrapperBypassTest(WrapperBase):
         self.assertEqual(calls, [("gh", "auth status", "<unset>")])
         self.assertFalse(self.token_script_called())
 
-    def test_existing_gh_token_is_kept(self):
-        proc, calls = self.run_shell("GH_TOKEN=given gh api /user")
-        self.assertEqual(calls, [("gh", "api /user", "given")])
-        self.assertFalse(self.token_script_called())
+    def test_other_token_stops(self):
+        for var in ("GH_TOKEN", "GITHUB_TOKEN"):
+            proc, calls = self.run_shell("gh api /user", **{var: "given"})
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertFalse(calls)
+            self.assertTrue(self.token_script_called())
+
+    def test_failed_helper_stops_git(self):
+        self.set_token_script("fail")
+        proc, calls = self.run_shell("gh auth git-credential get")
+        self.assertEqual(proc.stdout, "quit=true\n\n")
+        self.assertEqual(proc.returncode, 0)
+        self.assertFalse(calls)
+
+    def test_empty_or_wrong_git_reply_stops(self):
+        for body in ("exit 1", "exit 0", "echo username=user; echo password=other", f"echo password={TOKEN}"):
+            (self.fake_bin / "gh").write_text("#!/bin/sh\n" + body + "\n")
+            proc, _ = self.run_shell("gh auth git-credential get")
+            self.assertEqual(proc.stdout, "quit=true\n\n")
+            self.assertEqual(proc.returncode, 0)
 
     def test_no_recursion_with_duplicate_and_symlinked_wrapper_dirs(self):
         link_dir = Path(self.tmp.name) / "linkbin"
@@ -250,13 +266,15 @@ class WrapperBypassTest(WrapperBase):
                 self.record.unlink(missing_ok=True)
                 self.token_calls.unlink(missing_ok=True)
                 proc, calls = self.run_shell("gh pr list", timeout=10, **extra)
+                if extra:
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertFalse(calls)
+                    continue
                 self.assertEqual(proc.returncode, 0, proc.stderr)
-                expected = {"GH_TOKEN": "given", "AGY_GH_USE_PERSONAL": "<unset>"}
-                token = next((expected[k] for k in extra), TOKEN)
-                self.assertEqual(calls, [("gh", "pr list", token)])
+                self.assertEqual(calls, [("gh", "pr list", TOKEN)])
                 token_calls = (self.token_calls.read_text().splitlines()
                                if self.token_calls.exists() else [])
-                self.assertEqual(len(token_calls), 0 if extra else 1, token_calls)
+                self.assertEqual(len(token_calls), 3, token_calls)
 
     def test_no_real_gh_exits_instead_of_looping(self):
         self.base_path = f"{self.plugin_bin}:/usr/bin:/bin"
@@ -322,7 +340,7 @@ class InjectTest(unittest.TestCase):
             with self.subTest(command=command):
                 out = self.decide(command)
                 self.assertEqual(out.get("decision"), "deny", out)
-                self.assertIn("AGY_GH_USE_PERSONAL=1", out["reason"])
+                self.assertIn("別の名義で再試行しない", out["reason"])
 
     def test_not_denied(self):
         for command in ("/path/to/gh-helper run", "echo /usr/bin/gh", "ls -la /usr/bin/gh",
@@ -373,7 +391,7 @@ class LiveBotTokenTest(unittest.TestCase):
             wrapper_dir = Path(tmp) / "bin"
             install_wrapper(wrapper_dir)
             env = {k: v for k, v in os.environ.items()
-                   if k not in ("GH_TOKEN", "AGY_GH_USE_PERSONAL", "SHELLOPTS", "BASH_ENV")}
+                   if k not in ("GH_TOKEN", "GITHUB_TOKEN", "AGY_GH_USE_PERSONAL", "SHELLOPTS", "BASH_ENV")}
             wrapped = dict(env, PATH=f"{wrapper_dir}:{env['PATH']}")
             # /installation/repositories は installation token でしか呼べない（本人の token は 403）。
             proc = run_group(

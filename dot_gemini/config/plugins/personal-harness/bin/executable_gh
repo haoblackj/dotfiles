@@ -28,13 +28,26 @@ IFS=$old_ifs
 PATH=$clean_path
 export PATH
 
+# 取得に失敗しても、後続の資格や対話で別の名義に切り替えない。
+stop_auth() {
+    echo "[personal-harness] bot の名義を確認できないため中止。本人名義で再試行せず、認証状態を確認してください。" >&2
+    if [ "${1-} ${2-} ${3-}" = "auth git-credential get" ]; then
+        printf 'quit=true\n\n'
+        exit 0
+    fi
+    exit 1
+}
+
 real_gh=$(command -v gh) || real_gh=
 if [ -z "$real_gh" ]; then
     echo "[personal-harness] 本物の gh が PATH に見つかりません" >&2
+    if [ "${1-} ${2-} ${3-}" = "auth git-credential get" ]; then stop_auth "$@"; fi
     exit 127
 fi
 
-if [ "${AGY_GH_USE_PERSONAL:-}" = 1 ] || [ -n "${GH_TOKEN:-}" ]; then
+# 注入時点から残っていた指定は、どちらの名義にも決めない。
+[ "${AGY_GH_USE_PERSONAL:-}" != unconfirmed ] || stop_auth "$@"
+if [ "${AGY_GH_USE_PERSONAL:-}" = 1 ]; then
     exec "$real_gh" "$@"
 fi
 
@@ -43,12 +56,24 @@ token=
 if [ -x "$token_script" ]; then
     token=$("$token_script" token 2>/dev/null) || token=
 fi
-if [ -z "$token" ]; then
-    echo "[personal-harness] penguinex-agent[bot] の GH_TOKEN を取得できませんでした（$token_script token が失敗したか、鍵が無い）。本人のアカウントへは切り替えずに中止します。本人のアカウントが必要なら AGY_GH_USE_PERSONAL=1 を付けて実行してください。" >&2
-    exit 1
-fi
+case "$token" in
+    *[[:space:]]*) stop_auth "$@" ;;
+    ghs_?*) ;;
+    *) stop_auth "$@" ;;
+esac
+
+# 呼出元の資格だけでは名義を判定しない。二重のラッパーでも同じ発行値なら通す。
+[ "${GH_TOKEN:-$token}" = "$token" ] && [ "${GITHUB_TOKEN:-$token}" = "$token" ] || stop_auth "$@"
 
 # env GH_TOKEN=... で渡すと token が env の argv（/proc/<pid>/cmdline）に載るので、このプロセスの中で export する。
 GH_TOKEN=$token
 export GH_TOKEN
+if [ "${1-} ${2-} ${3-}" = "auth git-credential get" ]; then
+    # 取得した値が違う、または helper が空で終わる場合にも次候補へ進めない。
+    reply=$("$real_gh" "$@") || stop_auth "$@"
+    [ -n "$(printf '%s\n' "$reply" | sed -n 's/^username=//p')" ] || stop_auth "$@"
+    [ "$(printf '%s\n' "$reply" | sed -n 's/^password=//p')" = "$token" ] || stop_auth "$@"
+    printf '%s\n\n' "$reply"
+    exit 0
+fi
 exec "$real_gh" "$@"

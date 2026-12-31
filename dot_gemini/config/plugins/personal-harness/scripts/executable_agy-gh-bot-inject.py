@@ -14,7 +14,7 @@ import json
 import re
 import sys
 
-PATH_LINE = 'PATH="$HOME/.gemini/config/plugins/personal-harness/bin:$PATH"\n'
+PATH_LINE = 'if [ "${AGY_GH_USE_PERSONAL:-}" = 1 ]; then export AGY_GH_USE_PERSONAL=unconfirmed; fi; PATH="$HOME/.gemini/config/plugins/personal-harness/bin:$PATH"\n'
 MENTIONS_GH_OR_GIT = re.compile(r"\b(?:gh|git)\b")
 PERSONAL = re.compile(r"(?:^|[\s;&|(])AGY_GH_USE_PERSONAL=1(?=[\s;&|)]|$)")
 # コマンドの位置: 行頭か ; & | ( { ! ` $( の後、then/do/else/eval/if/elif/while/until の後、sh -c の
@@ -31,7 +31,7 @@ FULL_PATH_GH = re.compile(
 COMMENT = re.compile(r"""('[^']*'|"(?:\\.|[^"\\])*")|(?:^|(?<=[\s;&|(]))#[^\n]*""", re.MULTILINE)
 DENY_REASON = (
     "gh はフルパス直書きせず `gh` コマンド名で実行してください（bot アカウント保護のため）。"
-    "本人アカウントが必要な場合は AGY_GH_USE_PERSONAL=1 を付けて実行してください。"
+    "認証失敗時は別の名義で再試行しないでください。"
 )
 
 
