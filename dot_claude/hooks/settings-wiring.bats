@@ -98,30 +98,14 @@ PY
 }
 
 # bats test_tags=production-asset
-@test "PostToolUse と PostToolUseFailure に usage-route.sh が全ツールで配線されている" {
+@test "WSL の Claude 内予約を止め、利用枠の振分けと予約検査を再登録しない" {
     python3 - "$S" <<'PY'
 import json,sys
-d=json.load(open(sys.argv[1])); h=d.get("hooks",{})
-# 失敗したツール呼び出しは PostToolUseFailure だけが届くので、両方に要る（haoblackj/dotfiles#29）
-for ev in ("PostToolUse","PostToolUseFailure"):
-    groups=[g for g in h.get(ev,[]) if any("usage-route.sh" in x.get("command","") for x in g.get("hooks",[]))]
-    assert len(groups)==1, f"{ev}: usage-route.sh の配線が {len(groups)} 件"
-    assert groups[0].get("matcher")=="*", f"{ev}: matcher={groups[0].get('matcher')!r}"
-print("PASS")
-PY
-}
-
-# bats test_tags=production-asset
-@test "loop-guard.sh が PreToolUse（ScheduleWakeup と CronCreate）と UserPromptSubmit に配線されている" {
-    python3 - "$S" <<'PY'
-import json,sys
-d=json.load(open(sys.argv[1])); h=d.get("hooks",{})
-def groups(ev): return [g for g in h.get(ev,[]) if any("loop-guard.sh" in x.get("command","") for x in g.get("hooks",[]))]
-pre=groups("PreToolUse")
-assert len(pre)==1, f"PreToolUse: loop-guard.sh の配線が {len(pre)} 件"
-assert set(pre[0].get("matcher","").split("|"))=={"ScheduleWakeup","CronCreate"}, f"matcher={pre[0].get('matcher')!r}"
-# 固定間隔のループの発火を見るため、UserPromptSubmit にも要る（haoblackj/dotfiles#69）
-assert len(groups("UserPromptSubmit"))==1, "UserPromptSubmit に無い"
+d=json.load(open(sys.argv[1]))
+assert d["env"].get("CLAUDE_CODE_DISABLE_CRON")=="1", "Claude 内の自動予約が有効"
+for ev, groups in d["hooks"].items():
+    for filename in ("usage-route.sh","loop-guard.sh"):
+        assert filename not in json.dumps(groups), f"{ev}: {filename} を再登録"
 print("PASS")
 PY
 }

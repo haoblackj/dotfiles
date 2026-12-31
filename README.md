@@ -14,7 +14,7 @@ WSL を初期化した直後にこの README だけ読めば同じ環境に戻�
 | Claude Code | `dot_claude/` | settings / hooks / keybindings / CLAUDE.md / output-styles。境界は下記「Claude Code」 |
 | Codex | `dot_codex/` | 委譲スクリプトと設定、Claude 側の正本と共有するスキルの symlink（下記「Codex と共有するスキル」） |
 | CLI ツール類 | `run_once_NN_*.sh.tmpl` | 導入スクリプト。中身は下記「自動で入るもの」 |
-| systemd user unit | `dot_config/systemd/user/` | Bitwarden SSH agent ブリッジ、herdr の umask override、CodexBar の usage サーバー（`codexbar-serve`）と、brew upgrade の後にそれを再起動するタイマー（`codexbar-serve-refresh`） |
+| systemd user unit | `dot_config/systemd/user/` | Bitwarden SSH agent ブリッジ、herdr の umask override、休眠中の CodexBar サーバーと更新タイマーの定義 |
 | その他 `~/.config` | `dot_config/{herdr,nvim,lazygit,rtk,ccstatusline,fontconfig}` | |
 | Windows 側 | `dot_wslconfig.tmpl` / `dot_config/{komorebi,whkd,yasb,glazewm,scoop}` / `dot_glzr/` / `AppData/` / `*.bat.tmpl` | Windows ネイティブの chezmoi が配る。下記「Windows 側」 |
 | Claude Code（クラウド） | `install-cloud.sh` | Claude Code on the web の Setup script から呼ぶ。下記「クラウドセッション」 |
@@ -129,7 +129,7 @@ D ドライブへ退避してあるトランスクリプトは、手順 4 の `c
 | `run_once_84` / `86` | herdr のプラグイン、Claude Code 統合 |
 | `run_once_85_gh-setup` | `gh auth login` と gh 拡張 |
 | `run_onchange_after_90` | herdr の umask override を変えたら service を restart |
-| `run_onchange_after_87_codexbar-serve` | `codexbar-serve`（利用枠の JSON を返す常駐。`usage-route.sh` が読む）の enable と restart、`codexbar-serve-refresh.timer` の enable。unit を変えたら再実行 |
+| `run_onchange_after_87_codexbar-serve` | 休眠中。`.chezmoiignore` で起動スクリプトを配布対象から外し、unit 更新時も自動的に有効化しない |
 | `run_once_99_services` | `bitwarden-ssh-agent` の enable/start、`wsl-static-dns.service` と docker の enable |
 | `run_after_99_remove-bootstrap-sudo` | 毎回の apply の末尾で、`run_once_10` の sudo ドロップインが残っていれば消す |
 
@@ -290,46 +290,18 @@ symlink なら Claude Code の書き込みがそのままソースへ届き、ch
 [案件の記録と交代](dot_agents/record-policy.md) に従い、対象の新規案件は Backlog.md、進行中の旧案件は元の記録だけを更新。WSL の CLI と各製品の入口は別途確認する。PRTS は休眠中。登録・再連携は行わない。旧一覧と更新催促は停止し、圧縮後だけ訂正・中止の確認を促す。
 - テスト: `dot_claude/hooks/tests/test_work_record_context.py`
 
-### Codex への退避（利用枠の見張りと委譲）
+### 担当の選択と無人予約
 
-平常は Claude が実装する。
-Claude の利用枠が逼迫し、Codex に余裕があるときだけ、実装の単位を Codex へ退避する（決定は haoblackj/dotfiles#34）。
-仕組みは「枠を読む」「振り先を知らせる」「Codex へ渡す」の3段に分かれる。
+WSL の Claude Code は通常の完了通知を優先する。必要な場合だけ、許可の範囲で統括が外部の状態を一度確認する。
+担当は作業内容と権限から選び、利用枠の低下だけで自動的に切り替えない。
+不足が見込まれる場合は製品の表示と契約を確認する。追加料金や無料リセットを無断で使わない。
 
-```
-codexbar-serve（systemd の常駐）
-  │  Claude と Codex の 5時間枠、週枠、ペースを JSON で返す（127.0.0.1:8080）
-  ▼
-usage-route.sh（PostToolUse / PostToolUseFailure、全ツール）
-  │  振り先 normal / offload / lean / stop を決め、変わったときだけ親の Claude に知らせる
-  ▼  offload のとき
-Claude がブリーフを書いて ~/.codex/codex-delegate.sh へ渡す
-  │  委譲契約 + リポジトリの AGENTS.md + AGENTS.delegate.md を連結して codex exec を起動
-  ▼
-Codex が実装し、決まった形で報告する → Claude が差分を読み、全件テスト、コミット、レビュー
-```
+- `linked/claude/settings.json` の `env.CLAUDE_CODE_DISABLE_CRON=1` で[セッション内予約](https://code.claude.com/docs/en/scheduled-tasks)を休眠させる。固定反復、自己調整の `/loop`、一度きりの予約と既存予約の発火にも影響する。Orca 側の既存予約や完了通知は維持する。
+- 予約作成・入力時の `loop-guard.sh` とツール成功・失敗時の `usage-route.sh` は未登録。旧フックと単体試験は残す。使用量表示は従来どおり `statusline-context-window.sh` から ccstatusline と残量一覧に渡る。
+- CodexBar の常駐と15分ごとの版確認は休眠。パッケージ、unit、更新処理の本体を保管する。`.chezmoiignore` は `87_codexbar-serve.sh` の実行を除外する。既に稼働中のサービスはこれだけでは止まらない。
 
-**枠を読む。**
-値とペースの計算は既製品の [CodexBar](https://github.com/steipete/CodexBar) に任せる。
-`codexbar serve` を `dot_config/systemd/user/codexbar-serve.service` で常駐させ、キャッシュも serve 側が持つ。
-Claude の値は OAuth でしか取れないので、`~/.config/codexbar/config.json` で Claude の `source` を `oauth` に固定している。
-
-**振り先を知らせる。**
-`dot_claude/hooks/executable_usage-route.sh` がツール呼び出しのたびに serve を読み、4つの振り先を決める。
-
-| 振り先 | 条件 | Claude の動き |
-|---|---|---|
-| normal | Claude に余裕 | Claude が実装する（知らせない） |
-| offload | Claude が逼迫、Codex に余裕 | これから着手する実装の単位を `codex-delegate.sh` へ渡す |
-| lean | Claude が逼迫、Codex も逼迫か読めない | 退避せず、着手中の単位を仕上げる |
-| stop | Claude が尽きる手前 | 作業記録を今に合わせてコミットしてターンを終える |
-
-しきい値と、入りと出を分ける判定は、スクリプト冒頭のコメントにある。
-知らせるだけで、ツールの呼び出しを打ち切りはしない。
-serve に届かないときは黙って何もしない。
-サブエージェントのツール呼び出しでは判定しない（知らせが親に届かなくなるため）。
-状態は `${TMPDIR}/claude-usage-route/<session_id>`、遷移の履歴は `~/.local/state/claude-usage-route/transitions.log` に残る。
-Claude がどう動くかの規律は、グローバルの `dot_claude/CLAUDE.md`「委譲と情報の流通」にある。
+別の端末で切り替える前にも、既存予約・再開時に戻る予約と CodexBar の他の利用先を確認する。
+復帰時は新規予約を保留して、変更前の常駐・更新設定、フック登録と規則を組で戻す。利用枠の値と保護が有効なことを確かめてから予約を再開し、取消済みの予定を復活させない。
 
 **Codex へ渡す。**
 `dot_codex/executable_codex-delegate.sh`（配置先 `~/.codex/codex-delegate.sh`）が Codex への唯一の入口。
@@ -359,31 +331,7 @@ Codex のサンドボックスはソケットを使うテストを止めるこ�
 ```zsh
 ~/.codex/codex-delegate-selfcheck.sh                 # ラッパーの判定（契約が無いと止まる、連結の順など）
 ~/.codex/codex-delegate.sh --print-command <brief>   # 実際に渡る指示の中身を見る
-curl -s 'http://127.0.0.1:8080/usage?provider=both' | jq .   # serve が値を返すか
 ```
-
-フックのテストは `dot_claude/hooks/usage-route.bats`。
-クラウドセッションには Codex も CodexBar も無いので、この仕組みは手元の WSL でだけ動く。
-
-**ループ（/loop）の見張り。**
-`dot_claude/hooks/executable_loop-guard.sh`（PreToolUse の `ScheduleWakeup` と `CronCreate`、UserPromptSubmit）が、ループの次の予約を見張る（決定は haoblackj/dotfiles#69）。
-値は自分では測らず、`usage-route.sh` の振り先と、`statusline-context-window.sh` が書くコンテキストのマーカーを読む。
-
-| 状態 | 予約への判定 |
-|---|---|
-| 下の stop と二段目に当たらないとき | 繰り返しの `CronCreate`（固定間隔のループ）を deny し、自己ペースの `/loop` へ回させる。一度きりは通す |
-| 振り先が stop | 止める以外の予約と新しいループを deny（一度きりの `CronCreate` も）。状態を書いてループを止めさせる |
-| コンテキストが二段目（1M の窓で 400K、使用率 75%） | 予約と新しいループを deny（一度きりの `CronCreate` も）。状態を書き、Orca の新しいターミナルへ引き継がせる |
-| コンテキストが一段目（1M の窓で 300K、使用率 50%） | 予約を一度だけ deny し、作業記録を今に合わせさせる |
-| 振り先が offload か lean | 間隔が 20 分より短い予約を deny |
-
-判定は上の表の順で、先に当たったものだけが効く。
-通した予約の prompt を覚えておき、同じ prompt の発火（UserPromptSubmit）には、コンテキストの二段目と一段目をその回の作業の前に知らせる（一段目は一度だけ）。
-固定間隔のループは発火をフックから止められないので、既定で作らせない。`LOOP_GUARD_ALLOW_RECURRING_CRON=1` で許したときだけ、発火に振り先（stop、逼迫）の知らせも入れる。振り先のファイルはツールを呼んだときにしか書き換わらず、発火の時点では古いことがあるため、自己ペースのループでは予約の時点の判定に任せる。
-二段目の引き継ぎは、Orca の公式スキル `orca-cli` の手順で、同じワークスペースに新しい Claude Code のターミナルを立てて行わせる。
-
-コンテキストの閾値は `CONTEXT_GUARD_*`、逼迫の間隔と固定間隔の許可は `LOOP_GUARD_*` の環境変数で差し替えられ、deny と知らせは `~/.local/state/claude-loop-guard/decisions.log` に残る。
-テストは `dot_claude/hooks/loop-guard.bats`。
 
 #### 対話の継続と子のモデル選択
 
@@ -392,10 +340,10 @@ curl -s 'http://127.0.0.1:8080/usage?provider=both' | jq .   # serve が値を�
 
 子の起動時に model 欄が空という理由だけで拒否しない。通常は製品・役割の確認済みの設定に任せる。
 指定や費用制約がある場合、大量の並列作業や高負荷の設定の引継ぎは、モデルと推論強度の実効値を確認する。
-別セッションの起動、利用枠の判断、無人運用の制約は従来どおり。
+別セッションの起動や自動再開を新しい承認として扱わない。
 
 `chat-context-guard.sh` と `guard-agent-model-unspecified.sh` は未登録のまま本体と試験を保全する。
-`context-level.sh` はループ側でも使う。再配布時は `dot_claude/hooks/settings-wiring.bats` で上記2本が未登録であることと、予約側の登録を確認する。
+再配布時は `dot_claude/hooks/settings-wiring.bats` で休眠したフックの未登録と予約停止・表示の設定を、`chezmoiignore.bats` で常駐の自動起動が戻らないことを確認する。
 
 #### Orca が手元に書く設定
 

@@ -55,6 +55,9 @@ wsl-drop-caches.timer
 .local/bin/*.bats
 .config/ccstatusline/*.bats
 
+# 利用枠の自動振分けは休眠。再配布で常駐と更新タイマーを起動しない。
+87_codexbar-serve.sh
+
 {{- if .isDevcontainer }}
 # devcontainer は自動でホストの .gitconfig をコンテナ内にコピーするため、chezmoi apply の対象から外す
 .gitconfig

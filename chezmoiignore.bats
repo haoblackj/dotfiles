@@ -47,3 +47,12 @@ managed() {
         fi
     done
 }
+
+@test "WSL で CodexBar の常駐と更新タイマーを有効化するスクリプトを再配布しない" {
+    run chezmoi --config "$CFG" --persistent-state "$STATE" --source "$SRC" --destination "$DEST" \
+        managed --include scripts --exclude externals
+    [ "$status" -eq 0 ]
+    grep -Fxq '80_cli-tools.sh' <<<"$output"
+    run grep -Fx '87_codexbar-serve.sh' <<<"$output"
+    [ "$status" -eq 1 ]
+}
