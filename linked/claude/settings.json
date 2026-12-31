@@ -233,16 +233,6 @@
       {
         "hooks": [
           {
-            "command": "bash \"$HOME/.claude/hooks/guard-agent-model-unspecified.sh\"",
-            "timeout": 10,
-            "type": "command"
-          }
-        ],
-        "matcher": "Agent"
-      },
-      {
-        "hooks": [
-          {
             "command": "bash \"$HOME/.claude/hooks/loop-guard.sh\"",
             "timeout": 10,
             "type": "command"
@@ -441,15 +431,6 @@
         "hooks": [
           {
             "command": "bash \"$HOME/.claude/hooks/loop-guard.sh\"",
-            "timeout": 10,
-            "type": "command"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "command": "bash \"$HOME/.claude/hooks/chat-context-guard.sh\"",
             "timeout": 10,
             "type": "command"
           }

@@ -127,13 +127,13 @@ PY
 }
 
 # bats test_tags=production-asset
-@test "chat-context-guard.sh が UserPromptSubmit に配線されている" {
+@test "通常対話の使用率通知と子のモデル欄強制を再登録しない" {
     python3 - "$S" <<'PY'
 import json,sys
-d=json.load(open(sys.argv[1])); h=d.get("hooks",{})
-for ev, hs in h.items():
-    n=sum(1 for g in hs for x in g.get("hooks",[]) if "chat-context-guard.sh" in x.get("command",""))
-    assert n==(1 if ev=="UserPromptSubmit" else 0), f"{ev}: chat-context-guard.sh の配線が {n} 件"
+h=json.load(open(sys.argv[1]))["hooks"]
+for ev, groups in h.items():
+    for filename in ("chat-context-guard.sh", "guard-agent-model-unspecified.sh"):
+        assert filename not in json.dumps(groups), f"{ev}: {filename} を再登録"
 print("PASS")
 PY
 }
