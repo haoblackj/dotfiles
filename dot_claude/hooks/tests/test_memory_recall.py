@@ -17,10 +17,27 @@ spec = importlib.util.spec_from_file_location("memory_recall", HOOK_PATH)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
+# 単体試験だけはこの合成ディレクトリの本文を確認済みとする。
+# 承認なし、競合、直前の改変は隔離した同期との連結試験で検査する。
+def fixture_proof(directory):
+    return "test", {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                    for p in Path(directory).glob("*.md") if p.is_file() and os.access(p, os.R_OK)}
+
+
+original_update = mod.update_index
+
+
+def fixture_update(directory, cache, cfg, deadline, proof=None):
+    return original_update(directory, cache, cfg, deadline,
+                           fixture_proof(directory)[1] if proof is None else proof)
+
+
+mod.confirmation, mod.update_index = fixture_proof, fixture_update
+
 PROJECTS_BASE = os.path.join(os.path.expanduser("~"), ".claude", "projects")
 
 
-def fake_embed_factory(dim=4):
+def fake_embed_factory(dim=1024):
     """テキストごとに決定論的な直交風ベクトルを返す偽embed。呼び出し回数を記録する。"""
     calls = []
 
@@ -38,7 +55,7 @@ def fake_embed_factory(dim=4):
     return fake_embed
 
 
-def const_embed(vec=(1.0, 0.0, 0.0, 0.0)):
+def const_embed(vec=(1.0,) + (0.0,) * 1023):
     """常に同じベクトルを返す偽 embed。文書も発言も同じ向きになり類似度が1.0になる。"""
     def fake(texts, cfg, timeout=None):
         return [list(vec) for _ in texts]
@@ -160,7 +177,7 @@ class TestPureLogic(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             cache, _reason, _prev = mod.load_cache(d)
             self.assertEqual(cache, {"model": mod.CACHE_MODEL, "entries": {}})
-            cache["entries"]["a.md"] = {"hash": "h", "description": "d", "vector": [1.0]}
+            cache["entries"]["a.md"] = {"hash": "h", "description": "d", "vector": [1.0] + [0.0] * 1023}
             mod.save_cache(d, cache)
             self.assertEqual(mod.load_cache(d)[0]["entries"]["a.md"]["hash"], "h")
             # 破損 → 空で再出発
@@ -287,7 +304,7 @@ class TestScoringAndMain(unittest.TestCase):
             "hi.md": {"description": "高", "vector": [1.0, 0.0]},
             "mid.md": {"description": "中", "vector": [0.8, 0.6]},
             "low.md": {"description": "低", "vector": [0.0, 1.0]},
-            "baddim.md": {"description": "次元違い", "vector": [1.0]},
+            "baddim.md": {"description": "次元違い", "vector": [1.0] + [0.0] * 1023},
         }
         got = mod.top_matches([1.0, 0.0], entries, threshold=0.5, k=2)
         self.assertEqual([g[1] for g in got], ["hi.md", "mid.md"])
@@ -315,7 +332,7 @@ class TestScoringAndMain(unittest.TestCase):
             secrets.write_text("CF_ACCOUNT_ID=a\nCF_API_TOKEN=t\n")
 
             def fake_embed(texts, cfg, timeout=None):
-                return [[1.0, 0.0] for _ in texts]  # 全部同一 → 類似度1.0
+                return [[1.0] + [0.0] * 1023 for _ in texts]  # 全部同一 → 類似度1.0
 
             with patch.object(mod, "embed_texts", fake_embed):
                 env = {"MEMORY_RECALL_DIR": d, "MEMORY_RECALL_SECRETS": str(secrets)}
@@ -343,7 +360,7 @@ class TestScoringAndMain(unittest.TestCase):
             secrets.write_text("CF_ACCOUNT_ID=a\nCF_API_TOKEN=t\n")
 
             def fake_embed(texts, cfg, timeout=None):
-                return [[1.0, 0.0] for _ in texts]
+                return [[1.0] + [0.0] * 1023 for _ in texts]
 
             payload = {"prompt": "背が高い人向けの家具を探している", "cwd": wt,
                        "transcript_path": os.path.join(wt_proj, "s.jsonl")}
@@ -364,8 +381,8 @@ class TestScoringAndMain(unittest.TestCase):
             def fake_embed(texts, cfg, timeout=None):
                 # 索引時は[1,0]、クエリ時は直交する[0,1] → 類似度0
                 if any("身長" in t or "本文" in t for t in texts):
-                    return [[1.0, 0.0] for _ in texts]
-                return [[0.0, 1.0] for _ in texts]
+                    return [[1.0] + [0.0] * 1023 for _ in texts]
+                return [[0.0, 1.0] + [0.0] * 1022 for _ in texts]
 
             with patch.object(mod, "embed_texts", fake_embed):
                 out = self._run_main(
@@ -474,13 +491,17 @@ class TestLogging(unittest.TestCase):
         self.assertEqual([r["message"] for r in self.read_lines()],
                          ["filler", "held"])
 
-    def test_steals_stale_lock(self):
+    def test_rotation_waits_for_legacy_lock_clearance(self):
         mod.log({"kind": "api", "message": "filler"})
         lock = self.log_path + ".lock"
         open(lock, "w").close()
         os.utime(lock, (time.time() - 999, time.time() - 999))
         with patch.object(mod, "LOG_MAX_BYTES", 10):
-            mod.log({"kind": "api", "message": "steal"})
+            mod.log({"kind": "api", "message": "blocked"})
+            self.assertFalse(os.path.exists(self.log_path + ".1"))
+            self.assertTrue(os.path.exists(lock))
+            os.remove(lock)  # 旧更新者の終了を確認して退避した後に相当
+            mod.log({"kind": "api", "message": "resume"})
         self.assertTrue(os.path.exists(self.log_path + ".1"))
         self.assertFalse(os.path.exists(lock))  # 使い終わったロックは消えている
 
@@ -705,7 +726,7 @@ class TestMainOrder(unittest.TestCase):
         """
         calls = {"n": 0}
         real_load_cache = mod.load_cache
-        fresh_vec = [1.0, 0.0, 0.0, 0.0]
+        fresh_vec = [1.0] + [0.0] * 1023
 
         def racy_load_cache(memory_dir):
             calls["n"] += 1
@@ -747,7 +768,7 @@ class TestMainOrder(unittest.TestCase):
             raise OSError("読み取り専用")
         with patch.object(mod, "save_cache", boom_save), \
              patch.object(mod, "embed_texts",
-                          lambda *a, **k: called.append(True) or [[1.0, 0, 0, 0]]):
+                          lambda *a, **k: called.append(True) or [[1.0] + [0.0] * 1023]):
             self.run_main()
         # 発言の埋め込みまで到達している
         self.assertTrue(called)
@@ -833,7 +854,7 @@ class TestUpdateIndexFileLevelCommit(unittest.TestCase):
         with patch.object(mod, "embed_texts", fake_embed_factory()):
             mod.update_index(self.dir, cache, {}, time.monotonic() + 10)
         self.assertEqual(set(cache["entries"]), {"long.md", "short.md"})
-        self.assertEqual(len(cache["entries"]["long.md"]["vector"]), 4)
+        self.assertEqual(len(cache["entries"]["long.md"]["vector"]), 1024)
 
     def test_file_with_a_failed_fragment_is_not_written(self):
         """断片が1つでも落ちたファイルは entries へ入らない。設計2の中心。
@@ -1179,8 +1200,8 @@ class TestConcurrentCommit(unittest.TestCase):
     落ちるときは毎回落ちる。
     """
 
-    A_VEC = (1.0, 0.0, 0.0, 0.0)
-    B_VEC = (0.0, 1.0, 0.0, 0.0)
+    A_VEC = (1.0,) + (0.0,) * 1023
+    B_VEC = (0.0, 1.0) + (0.0,) * 1022
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1200,7 +1221,7 @@ class TestConcurrentCommit(unittest.TestCase):
         with open(os.path.join(self.dir, name), "w") as f:
             f.write(text)
 
-    def indexed_entry(self, name, vec=(1.0, 0.0, 0.0, 0.0)):
+    def indexed_entry(self, name, vec=(1.0,) + (0.0,) * 1023):
         with open(os.path.join(self.dir, name), "rb") as f:
             h = hashlib.sha256(f.read()).hexdigest()
         return {"hash": h, "description": name, "vector": list(vec)}
@@ -1304,36 +1325,27 @@ class TestConcurrentCommit(unittest.TestCase):
             self.assertTrue(mod.update_index(self.dir, cache, {}, time.monotonic() + 10))
         self.assertIn("x.md", self.disk_entries())
 
-    def test_stale_lock_theft_restores_a_lock_found_fresh_after_rename(self):
-        """mtime のチェックと rename の間に別プロセスが同じ path へ新しい
-        ロックを作り直していたら、奪った先の mtime で気づいて元へ戻す
-        （レビュー #59 の minor race 指摘: check-then-remove の非原子性）。
-        """
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "x.lock")
-            open(path, "w").close()
-            calls = {"n": 0}
-            real_getmtime = os.path.getmtime
+    def test_live_directory_lock_is_never_stolen(self):
+        marker = mod.cache_lock_path(self.dir)
+        with mod.directory_lock(marker) as held:
+            self.assertTrue(held)
+            with mod.directory_lock(marker) as second:
+                self.assertFalse(second)
+        with mod.directory_lock(marker) as after:
+            self.assertTrue(after)
+        self.assertFalse(os.path.exists(marker))
 
-            def racy_getmtime(p):
-                calls["n"] += 1
-                if calls["n"] == 1:
-                    return time.time() - 999  # 最初のチェックでは古く見える
-                return time.time()  # 奪った直後の再チェックでは新しい
-            with patch.object(mod.os.path, "getmtime", racy_getmtime):
-                got = mod.acquire_lock(path, stale_sec=60, wait_sec=0)
-            self.assertFalse(got)
-            self.assertTrue(os.path.exists(path))  # 元へ戻されている
-            leftovers = [f for f in os.listdir(d) if f != "x.lock"]
-            self.assertEqual(leftovers, [])  # 退避ファイルが残っていない
-
-    def test_stale_commit_lock_is_stolen(self):
+    def test_commit_waits_for_legacy_lock_clearance(self):
         self.write("x.md", "内容X")
         lock = os.path.join(self.dir, mod.CACHE_NAME + ".lock")
         open(lock, "w").close()
         os.utime(lock, (time.time() - 999, time.time() - 999))
         cache = {"model": mod.CACHE_MODEL, "entries": {}}
         with patch.object(mod, "embed_texts", const_embed()):
+            self.assertFalse(mod.update_index(self.dir, cache, {}, time.monotonic() + 10))
+            self.assertTrue(os.path.exists(lock))
+            self.assertFalse(os.path.exists(os.path.join(self.dir, mod.CACHE_NAME)))
+            os.remove(lock)
             self.assertTrue(mod.update_index(self.dir, cache, {}, time.monotonic() + 10))
         self.assertIn("x.md", self.disk_entries())
         self.assertFalse(os.path.exists(lock))

@@ -68,12 +68,18 @@ for item in "${COPY_ITEMS[@]}"; do
     continue
   fi
   # chezmoi の属性つきの名前が混ざったら知らせる（写した先で名前が化ける）
-  odd=$(find "$from" -regextype posix-extended \
+  odd=$(find "$from" -regextype posix-extended ! -name symlink_record-policy.md.tmpl \
     -regex '.*/(executable_|private_|readonly_|literal_|encrypted_|dot_|symlink_|empty_|exact_|create_|modify_|remove_|run_)[^/]*|.*\.(tmpl|age|asc|literal)' \
     2>/dev/null)
   [ -n "$odd" ] && log "chezmoi の属性つきの名前がある。そのまま写すので名前を確かめる: $odd"
   rm -rf "${HOME:?}/.claude/$item"
-  cp -R "$from" "$HOME/.claude/$item"
+  if [ "$item" = rules ]; then
+    mkdir -p "$HOME/.claude/rules"
+    find "$from" -mindepth 1 -maxdepth 1 ! -name symlink_record-policy.md.tmpl \
+      -exec cp -R -t "$HOME/.claude/rules" -- {} +
+  else
+    cp -R "$from" "$HOME/.claude/$item"
+  fi
   log "配置: ~/.claude/$item"
 done
 

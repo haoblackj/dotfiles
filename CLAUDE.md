@@ -15,7 +15,7 @@ haoblackj のdotfilesをchezmoiで管理するリポジトリ。Claude Code設�
 | リポジトリ直下の `skills/` (このrepo) | 公開の自作スキル。`dot_claude/skills/symlink_<名前>.tmpl` で `~/.claude/skills/<名前>` へ symlink する |
 | `.chezmoiexternal.toml` の git external | `book-to-skill`（公開・upstream追跡。著作権はupstream） |
 | `dot_claude/external-skills.txt`（宣言） | 外部のメンテナが作る公開スキル（`imozuru`、REA のスキルなど）。`~/.local/bin/external-skills` が skills CLI などの上流の手段で `~/.agents/skills/` へ入れる。claude-private に置かない |
-| `~/.local/share/claude-private/` | memory 全体 / 機密・自作改変スキル（書籍のスキル、`report-skills` など） |
+| 非公開庫 | 記憶の専用作業コピーと既存の私的スキルを分離。端末設定・本文・鍵は公開しない |
 
 **非公開データ（memory内容・書籍スキル・自作改変したスキル）を `dot_claude/` に書いてはいけない。**
 
@@ -28,7 +28,7 @@ dot_claude/                           — chezmoi source → ~/.claude/
   symlink_settings.json.tmpl          — ~/.claude/settings.json を linked/claude/settings.json への symlink にする
   skills/symlink_<名前>.tmpl          — ~/.claude/skills/<名前> を skills/<名前> への symlink にする
   hooks/
-    executable_claude-private-sync.sh — SessionStart/Stop: private repo同期
+    executable_claude-private-sync.sh — 移行済み WSL の同期サービス起動と状態確認
     executable_chezmoi-auto-apply.sh  — PostToolUse: dot_claude/ 編集時に自動apply
 dot_codex/skills/symlink_<名前>.tmpl   — ~/.codex/skills/<名前> を Claude 側の正本（claude-private/skills/<名前>）への symlink にし、Codex と共有する
 linked/claude/settings.json           — グローバルClaude Code設定の実体（Claude Code が直接書き戻す。README「ソースとターゲットの往復」）
@@ -38,13 +38,13 @@ install-cloud.sh                      — Claude Code on the web の Setup scrip
 dot_claude/external-skills.txt        — 外から取ってくるスキルの宣言（README「外から取ってくるスキル」）。cloud の行は install-cloud.sh がクラウドへも配る
 dot_local/private_bin/executable_external-skills — 宣言どおりに入れる（install）、最新へ上げる（update）
 dot_zshrc.tmpl / dot_gitconfig.tmpl
-.chezmoiexternal.toml                 — book-to-skill (公開external) + claude-private clone定義
+.chezmoiexternal.toml                 — book-to-skill (公開external)。旧庫の自動取得は停止
 ```
 
-スキルの実体は `dot_claude/skills/` に実ディレクトリとして置かない（同期フックの `migrate_new` が claude-private へ吸い込む）。
+スキルの実体は dot_claude/skills/ に置かない。私的スキルを自動移動しない。
 公開の自作スキルはリポジトリ直下の `skills/` に置き、`dot_claude/skills/` には symlink テンプレートだけを置く。
 外部のメンテナが作るスキルは `dot_claude/external-skills.txt` に宣言し、同期フックは宣言の名前と `synced`（Claude.ai から同期されたスキル。`syncClaudeAiSkills: false` で止めてある）を取り込まない。
-`book-to-skill` は git external で upstream から clone し、機密のものは private repo に置いて sync hook が `~/.claude/skills/` へ symlink する。
+`book-to-skill` は git external で upstream から clone し、機密のものは private repo に置き、移行時に `~/.claude/skills/` のリンクを照合する。
 開発の流れは README「公開の自作スキル」。
 
 ## push の最中の作業コピー
@@ -56,6 +56,4 @@ pre-push（pre-commit の pytest と bats、数分かかる）は、コミット
 - 本番の作業コピー（`~/.local/share/chezmoi`）は別のセッションも push する。未コミットの変更が消えて見えたら、置き直す前に `pgrep -af 'git push|pre-commit'` で別の push が走っていないかを確かめ、走っていれば終わるのを待つ。
 - 出来事: 2026-11-20 に ops/work-records の push が 2 回落ちた。2026-11-21 に別のセッションの push の最中に変更を置き直し、push が落ちた（Refs #86）。
 
-<!-- claude-private-sync.sh:
-     pull (SessionStart): git pull --ff-only → symlink確立
-     push (Stop): migrate_new() → commit → git push。失敗時はstderrに出して継続（exit 0） -->
+記憶の切替・復旧は docs/claude-code.md、案件の記録は dot_agents/record-policy.md を参照。

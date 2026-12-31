@@ -4,7 +4,9 @@
 発言と意味的に関連する保存済みメモリを検索してコンテキストに注入する。
 設計: 別の非公開リポジトリの docs/superpowers/specs/2026-07-18-memory-semantic-recall-design.md
 """
+from contextlib import closing, contextmanager, suppress
 import datetime
+import fcntl
 import hashlib
 import json
 import math
@@ -44,19 +46,16 @@ LOG_PATH = os.path.expanduser("~/.claude/logs/memory-recall.log")
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_GENERATIONS = 3
 LOCK_PATH = LOG_PATH + ".lock"
-LOCK_STALE_SEC = 60
 CACHE_NAME = ".embeddings.json"
 # キャッシュの commit ロック（issue #13）。複数セッションが同じメモリ領域の
 # 索引を更新するので、保存は「ロック内で最新を読み直して自分の差分を merge」の
 # 形にする。API 呼び出しはロックの外。ロックの中で行うのはキャッシュの読み込み・
 # merge・書き戻しだけで、219 件 × 1024 次元（実運用の規模、約 2.4MB）の合成
 # キャッシュで実測 140ms、300 件で 200ms。待ちの上限 0.5 秒はその 2〜3 回分で、
-# フック全体の締め切り DEADLINE_SEC = 4.2 秒の約 12%。commit_cache の待ちは
-# 想起（手順4）より後（手順5）なので、この待ちが伸ばすのは想起ではなく次の発言
-# までの待ち時間。ただし reset_stale_cache（手順2）は想起より前で同じロックと
-# 同じ待ちの上限を使うため、そちらの待ちは想起そのものを遅らせる。
+# フック全体の締め切り DEADLINE_SEC = 4.2 秒の約 12%。確定待ちと初期化待ちは
+# どちらも提示の前に起きる。
 # 上限に達したら保存を諦めて次の発言へ持ち越す（ハッシュが合わないので再索引される）。
-# 古いロックの扱いは退避ロックと同じ LOCK_STALE_SEC（60 秒）で奪う。
+# 旧版の .lock は存在する限り利用中とみなす。新旧の書き手は同時に使わない。
 COMMIT_LOCK_WAIT_SEC = 0.5
 COMMIT_LOCK_POLL_SEC = 0.02
 EXCLUDE = {"MEMORY.md"}
@@ -72,83 +71,40 @@ def log_generations():
     return [p for p in paths if os.path.exists(p)]
 
 
-def acquire_lock(path, stale_sec, wait_sec=0.0):
-    """O_CREAT | O_EXCL でロックファイルを作る。取れれば True。
-
-    wait_sec の間は COMMIT_LOCK_POLL_SEC ごとに試し直す。0 なら一度きり。
-    stale_sec より古いロックは奪う。mtime を見てから消すまでの間に別プロセスが
-    同じ path へ新しいロックを作り直していると、その新しいロックを誤って
-    消してしまい、2プロセスが同時に O_EXCL を通ってしまう（check-then-remove
-    が原子的でない）。os.rename で一意な名前へ移してから判定することで、
-    「そこにあった実体を動かす」操作と「動かした実体が古いかを見る」判定を
-    1プロセスに閉じる。rename に失敗すれば、別プロセスが先に奪ったか消した
-    ということなので、自分は奪わずに通常の待ちへ戻る。rename が成功しても、
-    移した先の mtime が古くなければ（＝奪ったのが実は新しいロックだった）
-    元の場所へ戻す。
-    """
-    give_up = time.monotonic() + wait_sec
-    while True:
-        try:
-            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
-            return True
-        except FileExistsError:
+@contextmanager
+def directory_lock(marker, wait_sec=0.0):
+    """WSL のローカル領域用。ディレクトリ本体をロックし、終了時は OS が解放。"""
+    fd = os.open(os.path.dirname(marker) or ".", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        deadline = time.monotonic() + wait_sec
+        while True:
             try:
-                if time.time() - os.path.getmtime(path) > stale_sec:
-                    stolen = f"{path}.{os.getpid()}.stale"
-                    try:
-                        os.rename(path, stolen)
-                    except OSError:
-                        pass  # 別プロセスが先に奪った・消した。自分は奪えなかった
-                    else:
-                        try:
-                            if time.time() - os.path.getmtime(stolen) > stale_sec:
-                                os.remove(stolen)
-                                continue
-                            # 奪った先が古くなかった。別プロセスが作り直した
-                            # 直後の新しいロックを誤って奪ったので、元へ戻す。
-                            os.rename(stolen, path)
-                        except OSError:
-                            pass
-            except OSError:
-                pass  # 消えた直後。次の試行で取れる
-            if time.monotonic() >= give_up:
-                return False
-            time.sleep(COMMIT_LOCK_POLL_SEC)
-        except OSError:
-            return False
-
-
-def acquire_rotate_lock():
-    """退避用のロックを取る。取れなければ False。古いロックは奪う。"""
-    return acquire_lock(LOCK_PATH, LOCK_STALE_SEC)
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                if not os.path.lexists(marker):
+                    yield True
+                    return
+            left = deadline - time.monotonic()
+            if left <= 0:
+                yield False
+                return
+            time.sleep(min(left, COMMIT_LOCK_POLL_SEC))
+    finally:
+        os.close(fd)
 
 
 def rotate_log_if_needed():
-    """上限に達していたら世代を繰り下げる。同時実行では諦める側へ倒す。"""
-    try:
+    """元の JSON 行と3世代の名前を保ち、あふれた時だけ退避する。"""
+    with suppress(OSError):
         if os.path.getsize(LOG_PATH) <= LOG_MAX_BYTES:
             return
-    except OSError:
-        return
-    if not acquire_rotate_lock():
-        return
-    try:
-        oldest = f"{LOG_PATH}.{LOG_GENERATIONS}"
-        if os.path.exists(oldest):
-            os.remove(oldest)
-        for i in range(LOG_GENERATIONS - 1, 0, -1):
-            src = f"{LOG_PATH}.{i}"
-            if os.path.exists(src):
-                os.replace(src, f"{LOG_PATH}.{i + 1}")
-        if os.path.exists(LOG_PATH):
-            os.replace(LOG_PATH, f"{LOG_PATH}.1")
-    except OSError:
-        pass
-    finally:
-        try:
-            os.remove(LOCK_PATH)
-        except OSError:
-            pass
+        from logging.handlers import RotatingFileHandler
+        with directory_lock(LOCK_PATH) as held:
+            if held and os.path.getsize(LOG_PATH) > LOG_MAX_BYTES:
+                with closing(RotatingFileHandler(LOG_PATH, backupCount=LOG_GENERATIONS, delay=True)) as log_file:
+                    log_file.doRollover()
 
 
 def log(record):
@@ -204,6 +160,22 @@ def normalize(vec):
     if n == 0:
         return [0.0] * len(vec)
     return [round(x / n, 6) for x in vec]
+
+
+def valid_vector(v, *, unit=False):
+    """現行の BGE-M3 は1024次元。保存値は小数6桁への丸めを許容。"""
+    if not isinstance(v, list) or len(v) != 1024 or any(type(x) not in (int, float) for x in v):
+        return False
+    try:
+        length = math.sqrt(sum(x * x for x in v))
+    except OverflowError:
+        return False
+    return math.isclose(length, 1.0, abs_tol=1e-4) if unit else 0 < length < math.inf
+
+
+def reusable(entry, digest):
+    return (isinstance(entry, dict) and entry.get("hash") == digest
+            and valid_vector(entry.get("vector"), unit=True))
 
 
 def split_fragments(text):
@@ -272,18 +244,22 @@ def load_cache(memory_dir):
 def save_cache(memory_dir, cache):
     """キャッシュを原子的に置き換える。呼び出し側が commit ロックを持つこと。"""
     path = os.path.join(memory_dir, CACHE_NAME)
-    # 一時ファイルはプロセスごとに分ける。古いロックの奪い合いで2つが同時に
-    # ここへ入っても、互いの書きかけを置き換え先へ運ばない。
-    tmp = f"{path}.{os.getpid()}.tmp"
+    from tempfile import mkstemp
+    # 同期が memory/ 全体を拾っても書きかけを含めない。同一媒体でのみ置換。
+    scratch = os.path.expanduser("~/.cache/memory-recall")
+    os.makedirs(scratch, mode=0o700, exist_ok=True)
+    info = os.stat(scratch)
+    if (os.path.realpath(scratch) != scratch or info.st_uid != os.getuid()
+            or info.st_mode & 0o077 or info.st_dev != os.stat(memory_dir).st_dev):
+        raise OSError("cache staging unavailable")
+    fd, tmp = mkstemp(dir=scratch, suffix=".tmp")
     try:
-        with open(tmp, "w") as f:
+        with os.fdopen(fd, "w") as f:
             json.dump(cache, f, ensure_ascii=False)
         os.replace(tmp, path)
     finally:
-        try:
+        with suppress(FileNotFoundError):
             os.remove(tmp)
-        except OSError:
-            pass
 
 
 def cache_lock_path(memory_dir):
@@ -315,10 +291,9 @@ def commit_cache(memory_dir, delta, deleted):
     返り値は merge 後のキャッシュ。ロックが取れなければ None（保存しない）。
     書き込みの失敗は OSError のまま呼び出し側へ返す。
     """
-    lock = cache_lock_path(memory_dir)
-    if not acquire_lock(lock, LOCK_STALE_SEC, COMMIT_LOCK_WAIT_SEC):
-        return None
-    try:
+    with directory_lock(cache_lock_path(memory_dir), COMMIT_LOCK_WAIT_SEC) as held:
+        if not held:
+            return None
         latest, _reason, _prev = load_cache(memory_dir)
         files_now = list_memory_files(memory_dir)
         entries = latest["entries"]
@@ -330,7 +305,7 @@ def commit_cache(memory_dir, delta, deleted):
             if path is None:
                 continue
             current = entries.get(name)
-            if current is not None and current.get("hash") == entry["hash"]:
+            if reusable(current, entry["hash"]):
                 continue
             try:
                 if file_hash(path) != entry["hash"]:
@@ -340,11 +315,6 @@ def commit_cache(memory_dir, delta, deleted):
             entries[name] = entry
         save_cache(memory_dir, latest)
         return latest
-    finally:
-        try:
-            os.remove(lock)
-        except OSError:
-            pass
 
 
 def reset_stale_cache(memory_dir):
@@ -354,20 +324,14 @@ def reset_stale_cache(memory_dir):
     別セッションが先に空へ戻して項目を確定していれば、その進捗を空で上書き
     せず、ディスクの内容をそのまま返す（作り直しの進捗の巻き戻りを防ぐ）。
     """
-    lock = cache_lock_path(memory_dir)
-    if not acquire_lock(lock, LOCK_STALE_SEC, COMMIT_LOCK_WAIT_SEC):
-        return None, None
-    try:
+    with directory_lock(cache_lock_path(memory_dir), COMMIT_LOCK_WAIT_SEC) as held:
+        if not held:
+            return None, None
         latest, reason, _prev = load_cache(memory_dir)
         if reason in ("unreadable", "model_mismatch"):
             save_cache(memory_dir, latest)
             return True, latest
         return False, latest
-    finally:
-        try:
-            os.remove(lock)
-        except OSError:
-            pass
 
 
 def load_secrets(path=SECRETS_PATH):
@@ -498,10 +462,11 @@ def process_batch(batch, cfg, deadline, collected):
     """
     # 再帰の入口ごとに締め切りを見る。分割の直前で1回だけ見る形にすると、
     # 深く割ったあとも締め切りを越えて呼び続ける。
-    if time.monotonic() > deadline:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
         return False
     try:
-        vecs = embed_texts([t for _, _, t in batch], cfg)
+        vecs = embed_texts([t for _, _, t in batch], cfg, timeout=min(API_TIMEOUT_SEC, remaining))
     except EmbedError as e:
         if e.kind == "auth":
             raise
@@ -537,12 +502,20 @@ def process_batch(batch, cfg, deadline, collected):
         log({"stage": "index", "kind": "api",
              "message": f"{type(e).__name__}: {e}"})
         return False
+    if not isinstance(vecs, list) or len(vecs) != len(batch):
+        log({"stage": "index", "kind": "api", "message": "vector count mismatch"})
+        return False
+    ok = True
     for (name, i, _), vec in zip(batch, vecs):
+        if not valid_vector(vec):
+            log({"stage": "index", "kind": "api", "message": "invalid document vector"})
+            ok = False
+            continue
         collected.setdefault(name, {})[i] = normalize(vec)
-    return True
+    return ok
 
 
-def update_index(memory_dir, cache, cfg, deadline):
+def update_index(memory_dir, cache, cfg, deadline, approved):
     """索引を更新する。確定はファイル単位で、全断片が揃ったものだけ書き込む。
 
     返り値は「締め切り・auth 停止が無く、埋め込みに成功した件数が pending の
@@ -571,7 +544,10 @@ def update_index(memory_dir, cache, cfg, deadline):
                  "message": f"read failed: {e}"})
             continue
         h = hashlib.sha256(raw).hexdigest()
-        if entries.get(name, {}).get("hash") == h:
+        # 分割・埋め込みに用いる同じバイトを照合。照会中に入った編集も送らない。
+        if approved.get(name) != h:
+            return False
+        if reusable(entries.get(name), h):
             continue
         text = raw.decode("utf-8", errors="replace")
         frags = split_fragments(text)
@@ -590,7 +566,7 @@ def update_index(memory_dir, cache, cfg, deadline):
     hit_deadline = False
     stopped = False
     for batch in make_batches(units):
-        if time.monotonic() > deadline:
+        if time.monotonic() >= deadline:
             hit_deadline = True
             break
         try:
@@ -600,7 +576,7 @@ def update_index(memory_dir, cache, cfg, deadline):
             # 索引から消えたファイルだけができ、健診は「原因の記録なし」しか
             # 書けない。ただの時間切れが正体不明の故障と区別できなくなる。
             ok = process_batch(batch, cfg, deadline, collected)
-            if not ok and time.monotonic() > deadline:
+            if not ok and time.monotonic() >= deadline:
                 hit_deadline = True
                 break
         except EmbedError as e:
@@ -619,8 +595,11 @@ def update_index(memory_dir, cache, cfg, deadline):
             continue
         vectors = [got[i] for i in sorted(got)]
         weights = [len(f) for f in info["frags"]]
-        delta[name] = {"hash": info["hash"], "description": info["description"],
-                       "vector": weighted_average(vectors, weights)}
+        vector = weighted_average(vectors, weights)
+        if not valid_vector(vector, unit=True):
+            log({"stage": "index", "kind": "api", "message": "invalid average vector"})
+            continue
+        delta[name] = {"hash": info["hash"], "description": info["description"], "vector": vector}
     written = len(delta)
 
     if hit_deadline:
@@ -659,6 +638,51 @@ def top_matches(qvec, entries, threshold=THRESHOLD, k=TOP_K):
     return scored[:k]
 
 
+def revision(st):
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def current_matches(memory_dir, qvec, entries):
+    """有効な上位3件を集める。説明はハッシュを照合した同じ本文から取る。"""
+    files = list_memory_files(memory_dir)
+    eligible = {n: e for n, e in entries.items() if n in files and isinstance(e, dict)
+                and valid_vector(e.get("vector"), unit=True)}
+    def unchanged(item):
+        try:
+            return revision(os.stat(files[item[1]])) == item[3]
+        except OSError:
+            return False
+
+    result = []
+    for score, name, _ in top_matches(qvec, eligible, k=len(eligible)):
+        try:
+            with open(files[name], "rb") as f:
+                seen = revision(os.fstat(f.fileno()))
+                raw = f.read()
+        except OSError:
+            continue
+        if hashlib.sha256(raw).hexdigest() != eligible[name].get("hash"):
+            continue
+        desc = read_description(raw.decode("utf-8", errors="replace")) or name
+        result.append((score, name, desc, seen))
+        if len(result) == TOP_K:
+            result = list(filter(unchanged, result))
+            if len(result) == TOP_K:
+                break
+    # 後続候補の読取中にも、先に読んだ項目は変更・削除されうる。
+    return [item[:3] for item in result if unchanged(item)]
+
+
+def confirmation(memory_dir):
+    """専用コピー移行時にのみ使用。確認不能時は従来の無条件照会へ戻らない。"""
+    import runpy
+    try:
+        source = os.path.expanduser("~/.local/lib/memory-sync/approved.py")
+        return runpy.run_path(source)["approved"](memory_dir)
+    except Exception:
+        return None
+
+
 def main():
     try:
         payload = json.load(sys.stdin)
@@ -674,6 +698,10 @@ def main():
     if not memory_dir or not os.path.isdir(memory_dir):
         return
     deadline = time.monotonic() + DEADLINE_SEC
+    proof = confirmation(memory_dir)
+    if proof is None:
+        return
+    _, approved = proof
     try:
         cfg = load_secrets(os.environ.get("MEMORY_RECALL_SECRETS") or SECRETS_PATH)
     except (OSError, KeyError) as e:
@@ -715,7 +743,13 @@ def main():
 
     # 3. 発言を埋め込む
     try:
-        qvec = normalize(embed_texts([prompt[:MAX_PROMPT_CHARS]], cfg)[0])
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("query deadline")
+        vectors = embed_texts([prompt[:MAX_PROMPT_CHARS]], cfg, timeout=min(API_TIMEOUT_SEC, remaining))
+        if not isinstance(vectors, list) or len(vectors) != 1 or not valid_vector(vectors[0]):
+            raise ValueError("invalid query vector")
+        qvec = normalize(vectors[0])
     except EmbedError as e:
         log({"stage": "query", "kind": e.kind, **e.detail})
         return
@@ -724,21 +758,24 @@ def main():
              "message": f"{type(e).__name__}: {e}"})
         return
 
-    # 4. 想起を出力する
-    matches = top_matches(qvec, cache["entries"])
+    # 4. 差分だけを更新。失敗しても確認できる別件は提示する。
+    try:
+        update_index(memory_dir, cache, cfg, deadline, approved)
+    except Exception as e:
+        log({"stage": "index", "kind": "api",
+             "message": f"{type(e).__name__}: {e}"})
+
+    # 5. 削除・変更・更新失敗を出力直前に除く。
+    entries = {n: e for n, e in cache["entries"].items() if n in approved and isinstance(e, dict)
+               and approved[n] == e.get("hash")}
+    matches = current_matches(memory_dir, qvec, entries)
     if matches:
         lines = ["[memory-recall] この発言に関連しそうな保存済みメモリ:"]
         for s, name, desc in matches:
             lines.append(f"- {os.path.join(memory_dir, name)} — {desc} (類似度{s:.2f})")
         lines.append("必要ならReadで本文を確認すること。")
-        print("\n".join(lines))
-
-    # 5. 残り時間で索引を更新する。ここで何が起きても想起は既に返っている。
-    try:
-        update_index(memory_dir, cache, cfg, deadline)
-    except Exception as e:
-        log({"stage": "index", "kind": "api",
-             "message": f"{type(e).__name__}: {e}"})
+        if confirmation(memory_dir) == proof:
+            print("\n".join(lines))
 
 
 if __name__ == "__main__":

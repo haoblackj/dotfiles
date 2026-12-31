@@ -35,10 +35,19 @@ def git(cwd, *args):
     subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, env=env)
 
 
-def run(mode, payload):
+def invoke(mode, payload):
     out = io.StringIO()
     with patch("sys.argv", ["x", mode]), patch("sys.stdin", io.StringIO(json.dumps(payload))), contextlib.redirect_stdout(out):
         mod.main()
+    text = out.getvalue().strip()
+    return json.loads(text)["hookSpecificOutput"]["additionalContext"] if text else ""
+
+
+def run(mode, payload):
+    """旧処理の復元用試験。登録された実行入口は下のDispatchTestで別に検査。"""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        {"session": mod.session, "prompt": mod.prompt}[mode](payload)
     text = out.getvalue().strip()
     return json.loads(text)["hookSpecificOutput"]["additionalContext"] if text else ""
 
@@ -62,6 +71,44 @@ class Base(unittest.TestCase):
         p = self.root / "docs" / "work" / name
         p.write_text(RECORD.format(status=status, ask=ask), encoding="utf-8")
         return p
+
+
+class DispatchTest(Base):
+    def test_silent_even_with_stale_record_and_no_backlog_yet(self):
+        self.write()
+        for mixed in (False, True):
+            if mixed:
+                folder = self.root / "backlog"
+                folder.mkdir()
+                (folder / "config.yml").write_text("project_name: Test")
+            with patch.object(mod, "git") as git_call, patch.object(mod, "records") as records, patch.object(mod, "state_file") as state:
+                for mode, source in [("session", s) for s in ("startup", "resume", "clear", "unknown")] + [("prompt", "compact")]:
+                    self.assertEqual(invoke(mode, {"cwd": str(self.root), "source": source}), "")
+                for call in (git_call, records, state):
+                    call.assert_not_called()
+
+    def test_compact_preserves_cancellations_without_mandatory_lookup(self):
+        sid = "a1b2c3d4-0000-4000-8000-000000000001"
+        value = {"cwd": str(self.root), "source": "compact", "session_id": sid}
+        expected = invoke("session", value)
+        self.assertIn("未記録の訂正・中止", expected)
+        self.assertIn("通常は案件の記録で続ける", expected)
+        self.assertIn("後の訂正・撤回", expected)
+        self.assertNotIn("prts", expected.lower())
+        self.assertNotIn(sid, expected)
+        self.assertIn("関連する実行・送信・引用だけ保留", expected)
+        self.write()
+        (self.root / "backlog").mkdir()
+        path = self.root / "backlog" / "config.yml"
+        path.write_text("project_name: unrelated")
+        with patch.object(mod, "git") as called, patch.object(mod, "records") as records:
+            self.assertEqual(invoke("session", dict(value, transcript_path=str(path))), expected)
+            called.assert_not_called()
+            records.assert_not_called()
+        self.assertNotIn("状態の持ち方", expected)
+        self.assertNotIn("unrelated", expected)
+        self.assertNotIn("--session", invoke("session", dict(value, session_id="bad; value")))
+        self.assertEqual(expected, invoke("session", dict(value, session_id=None)))
 
 
 class SessionTest(Base):

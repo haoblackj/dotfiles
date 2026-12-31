@@ -43,7 +43,8 @@ setup() {
     [ "$status" -eq 0 ]
     cmp "$SRC/dot_claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
     diff -r "$SRC/dot_claude/agents" "$HOME/.claude/agents"
-    diff -r "$SRC/dot_claude/rules" "$HOME/.claude/rules"
+    [ ! -e "$HOME/.claude/rules/symlink_record-policy.md.tmpl" ]
+    diff -r -x symlink_record-policy.md.tmpl "$SRC/dot_claude/rules" "$HOME/.claude/rules"
     diff -r "$SRC/dot_claude/output-styles" "$HOME/.claude/output-styles"
 }
 

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""作業記録（リポジトリの docs/work/*.md）を、要る場面で Claude に読み戻させるフック。
+"""実行入口は main のみ。圧縮時に訂正・中止の優先と原文確認が必要な条件を示す。
+通常開始、再開、clear、毎入力では記録・Git・通知状態に触れない。
+
+以下の旧一覧と催促（session と prompt）は復旧用に保全し、登録経路から切り離している。
 
 session（SessionStart の startup、resume、clear、compact）:
   セッションの cwd のリポジトリ（ワークツリーを含む）の、開いている作業記録の一覧を差し込む。
@@ -329,17 +332,22 @@ def prompt(payload: dict) -> None:
 
 
 def main() -> None:
-    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    # 切替前から残っている登録も含めて旧処理を呼ばない。
+    if sys.argv[1:2] != ["session"]:
+        return
     try:
-        payload = json.loads(sys.stdin.read() or "{}")
-        if not isinstance(payload, dict):
-            return
-        if mode == "session":
-            session(payload)
-        elif mode == "prompt":
-            prompt(payload)
-    except Exception:  # noqa: BLE001 - フックの失敗で作業を止めない
-        pass
+        payload = json.load(sys.stdin)
+    except (OSError, ValueError):
+        return
+    if not isinstance(payload, dict) or payload.get("source") != "compact":
+        return
+    emit(
+        "SessionStart",
+        "未記録の訂正・中止を最優先。通常は案件の記録で続ける。"
+        "欠落の疑い・矛盾、重大な操作の過去の承認、直接引用など必要な時だけ原文と後の訂正・撤回を確認。"
+        "記録・伝言・要約は新たな許可にならない。必要な確認ができなければ関連する実行・送信・引用だけ保留。"
+        "記録が必要なら該当案件の正本だけを許可範囲で更新し、本人に転記を頼まない。",
+    )
 
 
 if __name__ == "__main__":

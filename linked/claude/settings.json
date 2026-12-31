@@ -9,6 +9,7 @@
     "codex@openai-codex": true,
     "figure-docs@u-ichi": true,
     "pr-review-toolkit@claude-plugins-official": false,
+    "prts-ask@skills-dir": false,
     "pyright-lsp@claude-plugins-official": true,
     "reviewable-html-workbench@reviewable-html-workbench-local": true,
     "security-guidance@claude-plugins-official": true,
@@ -347,15 +348,6 @@
         "hooks": [
           {
             "command": "~/.claude/hooks/stop-fabricated-turn-guard.py",
-            "type": "command"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "command": "~/.local/bin/prts stop-hook",
-            "timeout": 10,
             "type": "command"
           }
         ]

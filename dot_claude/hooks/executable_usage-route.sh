@@ -166,6 +166,6 @@ case "$ROUTE" in
   lean)
     notify "利用枠: Claude の枠が逼迫しているが、Codex も逼迫しているか読めない（$SUMMARY）。Codex へは退避しない。Claude が実装を続け、着手中の単位を仕上げることを優先する。新しい並列のサブエージェントやレビューの往復は増やさない。Codex の無料リセットの権利は、リーダーの許可なく使わない。実装でない作業（調べる、数える、設計する、レビューする）は縮めずに続ける。作業を止めるのは、枠が尽きる手前と知らせたときだけ。ループ（/loop）の間隔は 20 分以上にする。" ;;
   stop)
-    notify "利用枠: Claude の枠が尽きる手前（$SUMMARY）。作業記録（リポジトリの \`docs/work/<作業名>.md\`。書き方はスキル work-record）を今に合わせてコミットしてから、ターンを終える。ループ（/loop）を回しているなら、ターンを終える前に ScheduleWakeup の stop: true か CronDelete で止める。" ;;
+    notify "利用枠: Claude の枠が尽きる手前（$SUMMARY）。この案件の作業記録を個人の記録方針と許可の範囲で更新・コミットしてから、ターンを終える。ループ（/loop）を回しているなら、ターンを終える前に ScheduleWakeup の stop: true か CronDelete で止める。" ;;
 esac
 exit 0

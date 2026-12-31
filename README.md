@@ -18,7 +18,7 @@ WSL を初期化した直後にこの README だけ読めば同じ環境に戻�
 | その他 `~/.config` | `dot_config/{herdr,nvim,lazygit,rtk,ccstatusline,fontconfig}` | |
 | Windows 側 | `dot_wslconfig.tmpl` / `dot_config/{komorebi,whkd,yasb,glazewm,scoop}` / `dot_glzr/` / `AppData/` / `*.bat.tmpl` | Windows ネイティブの chezmoi が配る。下記「Windows 側」 |
 | Claude Code（クラウド） | `install-cloud.sh` | Claude Code on the web の Setup script から呼ぶ。下記「クラウドセッション」 |
-| 非公開データ | `.chezmoiexternal.toml` → `~/.local/share/claude-private` | memory と機密スキル。private repo `haoblackj/claude-private` |
+| 非公開データ | 別途復元・照合 | 記憶は専用の作業コピー、私的スキルは既存の非公開庫。本文、端末設定や鍵は配らない |
 
 `.chezmoiignore` が OS ごとに配布対象を振り分ける（Windows では Linux 用のファイルとスクリプト、それに Claude Code 関連の `~/.claude` と external 2 つを、Linux では Windows 用のファイルを除外）。
 
@@ -62,7 +62,7 @@ apply が途中で中断した場合はドロップインが残るが、次に�
 sudo rm -f /etc/sudoers.d/00-chezmoi-bootstrap
 ```
 
-chezmoi はターゲットをパス順に処理するので、`.local/share/claude-private`（private repo の clone）が `10_*.sh` 以降のスクリプトより先に来る。
+公開設定だけでは非公開庫や端末固有の同期設定は復元されない。切替条件は [移行ガイド](docs/claude-code.md) を参照。
 この clone は GitHub の認証情報を要求し、認証を担う `gh` は `run_once_80` で入り `run_once_85` でログインする。
 認証が無いと clone に失敗し、chezmoi はそこで apply 全体を止める（この動作は実機で確認済み）。
 そのため初回は external を外してスクリプトだけ先に走らせる。
@@ -89,26 +89,18 @@ DNS は `run_once_10` が `wsl-static-dns.sh` を即実行して公開リゾル�
 chezmoi apply
 ```
 
-`.chezmoiexternal.toml` の 2 つが clone される。
-
-- `~/.claude/skills/book-to-skill`（公開スキル。upstream 追従。認証不要）
-- `~/.local/share/claude-private`（memory と機密スキル）
-
-private repo の clone は `.gitconfig` の credential helper 経由で `gh` を呼ぶ。
-再起動前のブートストラップシェルは `gh`（brew 導入）が PATH に無く、helper が `gh: not found` で失敗して `Username for 'https://github.com':` を聞かれるので、必ず手順 3 の再起動を済ませてから行う（急ぐなら `eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"` で `gh` を PATH に載せてから）。
+公開 external の book-to-skill を取得する。非公開庫の自動 clone / pull は停止。新規端末では本人の承認と退避・照合を経て別途準備する。
 
 ### 5. 確認
 
 ```sh
 systemctl --user status bitwarden-ssh-agent
 ssh-add -l
-~/.claude/hooks/claude-private-sync.sh pull
+systemctl --user status memory-sync.timer  # 移行済みの WSL だけ
 ls -la ~/.claude/projects/*/memory ~/.claude/skills
 ```
 
-`bitwarden-ssh-agent` が active なら socat ブリッジが立っている。`ssh-add -l` に鍵が並べば Windows 側の Bitwarden まで通っている。`claude-private-sync.sh pull` は memory/skills の symlink を張る（`claude` の SessionStart と同じ処理）。
-
-claude-private の repo 本体は chezmoi の external（`.chezmoiexternal.toml`）が `~/.local/share/claude-private` へ clone/pull する。このフックが担うのは、そこへ張る symlink の生成（`~/.claude/projects/<proj>/memory` と機密スキル）で、chezmoi はやらない。フック内の pull は ff-only の念のための同期。symlink の確認はこのフックを直接叩く。`claude` をホーム直下で起動すると、ホーム全体が 1 プロジェクト扱いになって `~/.claude/projects/` にホーム dir のエントリができるため、確認目的では開かない。実際に Claude Code を使うときは対象リポジトリへ `cd` してから起動する。
+SSH 鍵の認識、記憶の送達、検索対象の確定を個別に確認する。タイマーの稼働だけで送達成功と扱わない。
 
 `ssh-add -l` が空のときは Windows 側の Bitwarden がロックされているか、SSH agent の設定が無効になっている。
 
@@ -193,7 +185,7 @@ Windows 側の環境構築手順（scoop 本体や chezmoi の導入）は `haob
 ### 公開と非公開の境界
 
 `dot_claude/` に置くのは settings / hooks / keybindings / CLAUDE.md / rules / output-styles / agents だけ。
-memory と機密スキル（自作改変分を含む）は private repo `claude-private` に置き、`~/.local/share/claude-private` へ clone したものを hook が `~/.claude/` へ symlink する。
+記憶と私的スキルは非公開のまま別々に扱う。[移行と復旧](docs/claude-code.md) を参照。
 `book-to-skill` だけは公開スキルなので git external で upstream から直接 clone する。
 外部のメンテナが作るほかの公開スキルは、下の「外から取ってくるスキル」の宣言で上流から入れ、claude-private に置かない。
 
@@ -205,7 +197,7 @@ memory と機密スキル（自作改変分を含む）は private repo `claude-
 
 - `run_onchange_83_external-skills.sh.tmpl` が、宣言かスクリプトが変わった apply で `external-skills install` を走らせる。`~/.claude/skills/<名前>` に `~/.agents` 以外の物（実体のディレクトリや claude-private への生きたリンク）があれば触らずに失敗にするので、外してから apply し直す。
 - 最新へ上げるときは `external-skills update` を打つ。プラグインの目録と、マーケットプレイスから入れた全プラグインも更新する（`--plugin-dir` や `~/.claude/skills/` から読むプラグインは対象外）。`rea` の版を上げたときは chezmoi のソースの宣言を書き換えるので、コミットする。
-- 同期フックの `migrate_new` は宣言の名前を取り込まない。`ensure_symlinks` は claude-private の中を指して先の無いリンクを消すので、claude-private からスキルを外すと、ほかの機械のリンクも次のセッションの開始で消える。
+- 既存のリンクと宣言の重複は移行前に確認。同期フックによるリンク自動削除を当てにしない。
 - Claude.ai から同期されるスキル（`~/.claude/skills/synced/`）は、`settings.json` の `syncClaudeAiSkills: false` で止めてある。同期フックは `synced` とドットで始まる名前（`.trash`）も取り込まない。
 
 #### 公開の自作スキル
@@ -220,8 +212,7 @@ memory と機密スキル（自作改変分を含む）は private repo `claude-
 ```
 
 `chezmoi apply` で `~/.claude/skills/<名前>` が本チェックアウトの `skills/<名前>` への symlink になる。
-symlink なので、同期フックの `migrate_new` は claude-private へ吸い込まない。
-名前は `~/.claude/skills/` に既にある名前と重ならないものにする。claude-private のスキルと重なると、同期フックと chezmoi のうち先に張った側が残る。
+私的スキル・外部スキルと重ならない名前にする。既存の実体やリンクを上書きしない。
 
 開発の流れ:
 
@@ -245,14 +236,7 @@ Mod のテストは `claude plugin test skills/<名前>`、読み込みの検査
 リポジトリ直下に、プラグインが自動で拾うディレクトリ（`agents/`、`commands/`、`hooks/`、`bin/`、`.mcp.json` など）を足すと、手順 2 で余計なものまで読まれる。
 本チェックアウトを main 以外へ切り替えると、全セッションのスキルがそのブランチの版になる。
 
-同期は `dot_claude/hooks/executable_claude-private-sync.sh` が担う。
-
-| タイミング | 動作 |
-|---|---|
-| SessionStart | `git pull --ff-only` と symlink の確認 |
-| Stop | 新しく生えた実ディレクトリの memory / skills を private repo へ移して commit と push（自動コミットの対象は memory 配下のみ） |
-
-他マシンの memory やスキルを取り込む手順、マージ衝突の解消手順は `docs/claude-code.md`。
+移行済み WSL では開始・終了時のフックとユーザータイマーが同じ同期サービスを呼ぶ。記憶は専用の作業コピーで再送する。旧庫への移動や一括追加は行わない。[移行と復旧](docs/claude-code.md) を参照。
 
 #### Codex と共有するスキル
 
@@ -289,41 +273,21 @@ symlink なら Claude Code の書き込みがそのままソースへ届き、ch
 
 ### Memory Recall
 
-発言のたびに `UserPromptSubmit` hook `dot_claude/hooks/memory_recall.py` が Cloudflare Workers AI（`@cf/baai/bge-m3`）で発言を埋め込み、プロジェクトの auto-memory 全ファイルの埋め込みキャッシュと内積比較して、類似度 0.55 以上の上位 3 件を「パスと一行説明」でコンテキストへ注入する。
+対象発言を Cloudflare Workers AI（`@cf/baai/bge-m3`）で埋め込み、確認済みの現行内容と照合する。類似度 0.55 以上の上位 3 件までを提示し、訂正前のキャッシュは候補から外す。
 `MEMORY.md` の行数制限で索引に載らないメモリも想起させるのが目的。
 常駐プロセスなし、Python 標準ライブラリのみ、失敗時は注入なしの exit 0 で縮退する。
 
-- secrets: `~/.local/share/claude-private/secrets/cloudflare-workers-ai-token`（`CF_ACCOUNT_ID` / `CF_API_TOKEN` の 2 行、chmod 600。claude-private の clone で届く）
+- 認証情報は別途管理。公開設定に含めない。
 - 埋め込みキャッシュ: 各 memory ディレクトリ直下の `.embeddings.json`（破損時は自動再生成）
 - ログ: `~/.claude/logs/memory-recall.log`（5MB で truncate）
 - テスト: `dot_claude/hooks/tests/test_memory_recall.py`
 - 設計と較正手順: 別の非公開リポジトリの `docs/superpowers/specs/2026-07-18-memory-semantic-recall-design.md` と `docs/superpowers/plans/2026-07-19-memory-semantic-recall.md`
 
-トークンを再発行するときは Cloudflare ダッシュボードのカスタムトークン（権限: アカウント / Workers AI / 編集）で作り直し、上記の secrets ファイルを更新する。
-
-動作確認:
-
-```zsh
-echo '{"prompt": "背が高い人に合う家具を探したい"}' | \
-  MEMORY_RECALL_DIR=$HOME/.claude/projects/<プロジェクトのフォルダ名>/memory \
-  python3 ~/.claude/hooks/memory_recall.py
-```
-
-1 件注入されれば動いている。空なら `memory-recall.log` を見る。
+テストは合成文と代替応答で行う。候補ゼロには閾値未達、更新保留、障害がある。ログと同期状態で切り分ける。
 
 ### 作業記録（判断と進行状態の source of truth）
 
-判断と進行状態は、作業するリポジトリの `docs/work/<作業名>.md`（作業記録）に Claude が書き、git で管理して GitHub へ push する（決定は #86）。
-ChatGPT からも GitHub のリポジトリを通じて読める。
-issue と PR は議論とレビューに使い、状態は持たせない。auto memory は補助の教訓の置き場で、決定の source of truth にしない。
-
-- 書き方: [`skills/work-record/SKILL.md`](skills/work-record/SKILL.md)。目的、いまの方針、判明した事実、判断の経緯（採用、棄却、変更を一件ずつ、状態つき）、いまの作業となぜ、済んだこと、残っていること、次に Claude がすること、リーダーに決めてほしいこと、参照。
-- 作業記録は GitHub に載るので会話の原文を写さず、`prts quote` で確かめた出典（`端末からの入力（会話 <8 桁>、<日時>、発言 <8 桁>）`。発言は会話の記録の行の ID で、同じ分のほかの入力と分ける）か `PRTS の指摘（望み <id>、<指摘 id>）` と、要旨（Claude の要約）を書く。原文は手元の PRTS が、出典が指す発言の全文を出典の行の下に出す。公開リポジトリの記録には、非公開のリポジトリや作業の名前とそこで起きたことも書かず一般化する（グローバルの CLAUDE.md の「指示範囲の厳守」）。端末からの入力と PRTS の指摘はリーダーの入力として扱い、記録には「リーダーが打った」とは書かない（信頼の範囲と残る危険は `docs/superpowers/specs/2026-11-20-practical-trust-design.md` の 3 節、分類の仕方は prts の `docs/operations.md`）。
-- 優先の順: 安全と権限の決まり（指示範囲の厳守、本番データの保護、GitHub を含む外への書き込みの制限、環境の境界（WSL/Windows）、chezmoi の扱い、破壊的な操作）、いまの会話でのリーダーの指示、作業記録の有効な判断（出どころが端末からの入力の物）、CLAUDE.md の一般の決まり、作業記録のうち Claude の技術の判断、そのほか（memory、issue、圧縮の要約）。記録はいまの指示を覆さない。
-- 読み戻し: `dot_claude/hooks/executable_work-record-context.py` が SessionStart（startup、resume、clear、compact）で、今のリポジトリとそのワークツリーの開いている記録の一覧（題、状態、次の一手、決めてほしいことの件数、場所）だけを差し込む。本文は Claude が要るときに読む。圧縮のあとには、一つ前の圧縮の境目（無ければ会話の始め）より後の端末からの入力（queued_command、Claude の候補を選んだ入力を含む。新しい 8 件、各 400 文字まで。省いたら件数と `prts candidates --session <id>` を示す）を「端末からの入力（リーダーの入力として扱う）」として原文で添え（手元のコンテキストだけで、記録には写さない）、要約に溶けた新しい指示を古い記録が覆さないようにする。
-- 書き忘れの合図: 同じフックが UserPromptSubmit で、開いている記録の最後のコミットが HEAD のコミットより古く、記録に未コミットの変更が無いときに一度だけ知らせる。
-- 引き継ぎ: Orca の公式スキル `orca-cli` で新しいセッションを立てるとき、作業記録のパスを渡して引き継ぎ先に読ませる。
-- 状況の説明: prts の Stop フックが、前書きの `wish:` で記録を望みに結び、望みの画面に記録の中身を出す（prts のリポジトリの `docs/dashboard-contract.md`）。
+[案件の記録と交代](dot_agents/record-policy.md) に従い、対象の新規案件は Backlog.md、進行中の旧案件は元の記録だけを更新。WSL の CLI と各製品の入口は別途確認する。PRTS は休眠中。登録・再連携は行わない。旧一覧と更新催促は停止し、圧縮後だけ訂正・中止の確認を促す。
 - テスト: `dot_claude/hooks/tests/test_work_record_context.py`
 
 ### Codex への退避（利用枠の見張りと委譲）
@@ -463,7 +427,7 @@ curl -fsSL https://raw.githubusercontent.com/haoblackj/dotfiles/main/install-clo
 ```
 
 Setup script はリポジトリではなく環境ごとの設定なので、どのリポジトリのセッションでも、この環境を選べば効く。
-chezmoi は使わない（`.chezmoi.toml.tmpl` が powershell か対話を要し、external の claude-private が認証を要するため）。
+クラウドでは専用の配布スクリプトを使い、端末固有のリンクや非公開庫を配らない。
 
 | 対象 | クラウドへ | 理由 |
 |---|---|---|
