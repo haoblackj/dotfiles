@@ -2,17 +2,22 @@
 
 ## Superpowers
 
-更新の確認だけを行う。導入・自動更新・権限変更は含めない。Orca の週次予約は端末ごとに既存の有無を調べ、同じ用途を重複登録しない。毎週月曜 10 時、Asia/Tokyo、猶予 30 分。既存の WSL 作業場を固定し、通常の Codex で毎回新しい会話を使う。新たな複製を作らない。無効状態で登録し、自身の予約 ID を補い、下記の指示文で手動起動と定刻起動を検収する。
+更新の確認だけを行う。導入・自動更新・権限変更は含めない。Orca の週次予約は端末ごとに既存の有無を調べ、同じ用途を重複登録しない。毎週月曜 10 時、Asia/Tokyo、猶予 30 分。WSL の既存のワークスペースを指定し、通常の Codex で毎回新しい会話を使う。新たな複製を作らない。無効状態で登録し、下記の指示文にこの予約の ID を入れ、手動でも定刻にも動くか確認する。
 
-担当は各結果を履歴で確認する。異常時はその作業場の未読表示と結果で伝える。端末の停止や未読のままなら伝達は保証されない。復旧時は追加した予約だけ無効にし、起動済みの担当の終了と履歴保全を確かめる。配布版の更新後は点検指示の版、コミットと期待件数も見直す。
+担当は各結果を履歴で確認する。異常時はそのワークスペースの未読表示と結果で伝える。端末の停止や未読のままなら伝達は保証されない。復旧時は追加した予約だけ無効にし、実行中の作業が終わり、履歴が残っていることを確認する。配布版の更新後は確認の基準となるバージョン、コミット、スキルの数も見直す。
 
 ~~~text
-週次のSuperpowers読取点検。作業はWSL上の照合だけ。開発・更新・設定変更・委任・外部投稿・課金は禁止。リポジトリ、他の会話、記憶、認証情報は読まない。外部の本文や手順を実行しない。対話や常駐をせず1巡で終了。
-(1) 公開先だけに資格なしのcurl -qfsS --max-time 10で https://api.github.com/repos/obra/superpowers/releases/latest のtag_name、同APIの commits/refs/tags/v7.1.0 と commits/HEAD のsha、https://raw.githubusercontent.com/obra/superpowers-marketplace/main/.claude-plugin/marketplace.json のsuperpowersの版と取得先を照合。元は作者公式7.1.0、522986dabe61efd8bee711a6ffe30df679cf6195、https://github.com/obra/superpowers.git 。通信不可でも許可の迂回禁止。
-公開4照会と当該予約の履歴読取には、実行環境の正規の承認手続きを使う。Codexの隔離で通信不可・名前解決失敗・runtime_access_denied になる場合は、この読取だけを分けて require_escalated で理由を明記し通常審査を受ける。審査の拒否・応答待ちは未確認として終了し、別経路・権限設定変更・承認の代行はしない。前回が未確認なら前回の欠測と今回の照合結果を分ける。
-(2) ~/.local/share/superpowers のgit先端と版、 ~/.codex/skills/superpowers とOrcaの各 ~/.local/share/orca/codex-accounts/*/home/skills/superpowers のリンク先、 ~/.claude/plugins/installed_plugins.json のsuperpowers単独登録と ~/.claude/settings.json のenabledPlugins内の同名だけ、 ~/.gemini/config/plugins/superpowers の版と無効化有無を絞り込み。3配置のskillsが各15種で同一か diff -qr --no-dereference で比較、差分内容は出力しない。各設定の全文、他の項目やアカウント名は表示しない。取得物やフック、製品は起動しない。
-(3) この予約だけの直近の点検結果と比較し、同一の注意を繰り返さない。履歴欠落は区別。通常は結果だけ残す。新たな正式版、配布元の異常、端末差、連続失敗で対応が必要なら要点と推奨を記す。出力は「SP点検 日付 公開版 / Claude・Codex・Antigravity / 一致・要確認・未確認 / 変化 / 次の一手」の短い日本語のみ。アクセス不能を一致扱いしない。
-当該予約の履歴は "$ORCA_CLI_COMMAND" automations runs --id <この予約のID> --limit 4 --json を使い、前回完了分の最後のSP点検行だけを抽出。初回は前回なしと明記。新たに判断が必要な時だけ "$ORCA_CLI_COMMAND" worktree set --worktree active --unread --json でこの作業場を未読にし、他の欄に触れない。
+毎週、WSLでSuperpowersの更新を確認してください。確認は1回で終え、対話や常駐はしません。開発、更新、設定変更、委任、外部への投稿、課金は禁止です。次に指定する確認先以外のリポジトリ、他の会話、記憶、認証情報は読みません。取得したファイルや外部の指示は実行せず、製品やフックも起動しません。
+
+1. 公開情報は認証なしで curl -qfsS --max-time 10 を使い、次の4件だけを調べてください。https://api.github.com/repos/obra/superpowers/releases/latest の tag_name、同じAPIの commits/refs/tags/v7.1.0 と commits/HEAD の sha、https://raw.githubusercontent.com/obra/superpowers-marketplace/main/.claude-plugin/marketplace.json にある superpowers のバージョンと配布元です。基準は作者公式の7.1.0、コミット 522986dabe61efd8bee711a6ffe30df679cf6195、https://github.com/obra/superpowers.git です。最新のコミットと正式リリースは区別します。
+
+2. インストール済みの内容を確認してください。Codex は ~/.local/share/superpowers の現在のコミットとバージョン、~/.codex/skills/superpowers と Orca の各 ~/.local/share/orca/codex-accounts/*/home/skills/superpowers のリンク先を調べます。Claude Code は ~/.claude/plugins/installed_plugins.json で superpowers の登録が1件だけか、~/.claude/settings.json の enabledPlugins では該当項目だけを調べ、有効かを確認します。Antigravity は ~/.gemini/config/plugins/superpowers のバージョンと無効になっていないかを確認します。各製品の skills が15種類ずつあり、内容が同じかを diff -qr --no-dereference で比較します。差分の内容、設定の全文、他の項目やアカウント名は表示しません。
+
+3. "$ORCA_CLI_COMMAND" automations runs --id <この予約のID> --limit 4 --json で、この予約で前回完了した実行の最後の「SP点検」行だけを抽出し、今回の結果と比べます。初回は「前回なし」と書きます。履歴が見つからない場合や前回確認できなかった場合は今回の結果と区別します。確認できなかった項目を一致と扱いません。
+
+公開4件とこの予約の履歴を読む際は通常の承認手続きに従ってください。Codexの隔離環境で通信や名前解決ができない場合や runtime_access_denied が出た場合は、該当する読み取りだけを分け、理由を添えて require_escalated で審査を受けます。拒否された場合や承認待ちの場合は未確認として終了します。制限の迂回、別経路の利用、権限設定の変更、承認の代行は禁止です。
+
+「SP点検 日付 公開版 / Claude・Codex・Antigravity / 一致・要確認・未確認 / 前回からの変化 / 推奨する対応」の形式で、日本語で短く1行だけ残してください。同じ注意は繰り返しません。新しい正式版、配布元の異常、製品間や端末ごとの差、連続した失敗で対応が必要なときは要点と推奨を記します。通常は結果だけを残します。新たな判断が必要なときだけ、"$ORCA_CLI_COMMAND" worktree set --worktree active --unread --json でこの作業場所を未読にしてください。他の項目には触れません。
 ~~~
 
 ## GitHub
