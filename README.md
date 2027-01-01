@@ -294,7 +294,8 @@ symlink なら Claude Code の書き込みがそのままソースへ届き、ch
 
 ソフトウェア開発・不具合修正に限って [作者の公式版](https://github.com/obra/superpowers) を使う。設計・計画の点検、技術選択、単独か分業かは担当に任せる。本人の許可範囲は変えない。規則はこのリポジトリで配り、製品のインストールと更新は担当が環境ごとに行う。スキル本体はここへ複製しない。
 
-- Claude Code は公式マーケットの `superpowers@claude-plugins-official` を有効にする。起動時に入口が届くため、別の起動フックは足さない。
+- Claude Code は[作者の公式マーケット](https://github.com/obra/superpowers#superpowers-marketplace)の `superpowers@superpowers-marketplace` だけを有効にする。起動フックの追加は不要。登録元は `obra/superpowers-marketplace`。移行時は設定と旧版を退避し、`claude plugin marketplace update superpowers-marketplace` で一覧を更新する。旧登録が残る場合は `claude plugin uninstall --scope user --keep-data superpowers@claude-plugins-official` を先に実行し、`claude plugin install --scope user superpowers@superpowers-marketplace` で導入する。Anthropic のマーケット自体は残す。
+  - 作者側の取得先は特定のコミットに固定されていない。[マーケット単位の自動更新](https://code.claude.com/docs/en/plugins/install#turn-auto-update-on-or-off-for-a-marketplace)は既定のオフを維持する。担当が更新時に隔離先で公開タグと実体を照合し、`claude plugin update superpowers@superpowers-marketplace` 後も版と取得コミット、起動フック、単独の有効登録を再確認する。切り戻す場合もデータを保持して登録を入れ替え、旧版を確認する。
 - Antigravity は `agy plugin install https://github.com/obra/superpowers` で導入し、`agy plugin list` で版と有効状態を確認する。個人規則は personal-harness から届く。
 - Codex はこの WSL に限定するため、作者のタグをそのままユーザーのスキルとして読む。既存登録・同名ファイル・リンクがないことを確認し、`git clone --depth 1 --branch v7.1.0 https://github.com/obra/superpowers.git "$HOME/.local/share/superpowers"` で取得する。各 Codex のホーム（標準は `~/.codex`、独立した `CODEX_HOME` があればそちらも）で `AGENTS.md` の適用を確認し、`skills/superpowers` から `~/.local/share/superpowers/skills` の絶対パスへシンボリックリンクを一つ張る。共用の `~/.agents/skills` や同名のプラグインに重ねない。再配布後も各ホームで `codex debug prompt-input` に委任規則と同じ版のスキルが一組だけ出ることをローカルで確認する。出力そのものは公開しない。
 

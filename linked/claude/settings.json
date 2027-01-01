@@ -14,7 +14,7 @@
     "reviewable-html-workbench@reviewable-html-workbench-local": true,
     "security-guidance@claude-plugins-official": true,
     "skill-creator@claude-plugins-official": true,
-    "superpowers@claude-plugins-official": true
+    "superpowers@superpowers-marketplace": true
   },
   "env": {
     "CLAUDE_CODE_DISABLE_CRON": "1",
