@@ -83,6 +83,7 @@ wsl-drop-caches.timer
 {{- end }}
 
 {{- if or (not .isWSL) .isDevcontainer }}
+.local/share/nihongo
 # ルート直下の *.sh は WSL の実機向け（run_once / run_onchange / run_after のスクリプトと、
 # fix_wayland.sh、setup_vall_e_x.sh）。WSL 以外と devcontainer では展開も実行もしない。
 # 判定を各スクリプトの三重ガードからここへ集約した。判定の元は .chezmoi.toml.tmpl の data
