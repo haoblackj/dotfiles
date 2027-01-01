@@ -290,6 +290,17 @@ symlink なら Claude Code の書き込みがそのままソースへ届き、ch
 [案件の記録と交代](dot_agents/record-policy.md) に従い、対象の新規案件は Backlog.md、進行中の旧案件は元の記録だけを更新。WSL の CLI と各製品の入口は別途確認する。PRTS は休眠中。登録・再連携は行わない。旧一覧と更新催促は停止し、圧縮後だけ訂正・中止の確認を促す。
 - テスト: `dot_claude/hooks/tests/test_work_record_context.py`
 
+### 開発を任せるときの Superpowers（WSL）
+
+ソフトウェア開発・不具合修正に限って [作者の公式版](https://github.com/obra/superpowers) を使う。設計・計画の点検、技術選択、単独か分業かは担当に任せる。本人の許可範囲は変えない。規則はこのリポジトリで配り、製品のインストールと更新は担当が環境ごとに行う。スキル本体はここへ複製しない。
+
+- Claude Code は公式マーケットの `superpowers@claude-plugins-official` を有効にする。起動時に入口が届くため、別の起動フックは足さない。
+- Antigravity は `agy plugin install https://github.com/obra/superpowers` で導入し、`agy plugin list` で版と有効状態を確認する。個人規則は personal-harness から届く。
+- Codex はこの WSL に限定するため、作者のタグをそのままユーザーのスキルとして読む。既存登録・同名ファイル・リンクがないことを確認し、`git clone --depth 1 --branch v7.1.0 https://github.com/obra/superpowers.git "$HOME/.local/share/superpowers"` で取得する。各 Codex のホーム（標準は `~/.codex`、独立した `CODEX_HOME` があればそちらも）で `AGENTS.md` の適用を確認し、`skills/superpowers` から `~/.local/share/superpowers/skills` の絶対パスへシンボリックリンクを一つ張る。共用の `~/.agents/skills` や同名のプラグインに重ねない。再配布後も各ホームで `codex debug prompt-input` に委任規則と同じ版のスキルが一組だけ出ることをローカルで確認する。出力そのものは公開しない。
+
+版を替える前に変更履歴と有効な配布内容を照合する。隔離先で日常の依頼と小変更が重くならず、開発で必要な手順が読めることを確認する。旧版と旧規則を退避し、問題が出た製品だけ旧状態へ戻す。ほかの端末、クラウドへの自動導入は行わない。
+
+
 ### 担当の選択と無人予約
 
 WSL の Claude Code は通常の完了通知を優先する。必要な場合だけ、許可の範囲で統括が外部の状態を一度確認する。
