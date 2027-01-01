@@ -1,22 +1,10 @@
 #!/usr/bin/env python3
-"""リサーチデザインの JSON を検査し、Markdown に整形して issue コメントとして投稿する。
-
-中身の良し悪しは判定しない。必須の項目が欠けているときだけ、投稿せずに止まる
-（spec: 別の非公開リポジトリの
-docs/superpowers/specs/2026-10-09-research-design-skill-design.md「スクリプトの検査」）。
-
-使い方:
-    post_design.py <design.json> --repo <owner/name> --issue <番号> [--dry-run]
-
-終了コード: 0 投稿した（--dry-run なら整形を標準出力へ出した）、1 必須の項目が欠けている、
-2 入力を読めない、3 投稿に失敗した（gh を起動できない、または gh が 0 以外で終わった）。
-"""
+"""調査設計の必須欄を確認し、Markdown を標準出力に書く。送信機能はない。"""
 import argparse
 import json
-import subprocess
 import sys
 
-# (JSON のキー, コメントでの見出し)。並びがコメントでの並びになる。
+# (JSON のキー, 設計の見出し)。並びがコメントでの並びになる。
 QUESTION_FIELDS = [
     ("derived_from", "目的のどこから導いたか"),
     ("decision_impact", "答えによって判断がどう変わるか"),
@@ -99,7 +87,7 @@ def render(design):
 
     out += ["### 目的", ""]
     out += ["#### リーダーが言ったこと", "", design["purpose"]["stated"].strip(), ""]
-    out += ["#### Claude の推測", "", design["purpose"]["inferred"].strip(), ""]
+    out += ["#### 設計者の推測", "", design["purpose"]["inferred"].strip(), ""]
 
     out += ["### 問いの一覧", ""]
     for n, q in enumerate(design["questions"], 1):
@@ -139,50 +127,27 @@ def render(design):
     return "\n".join(out)
 
 
-def main(argv=None, run=subprocess.run):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("design", help="デザインの JSON ファイル")
-    parser.add_argument("--repo", required=True, help="owner/name")
-    parser.add_argument("--issue", required=True, type=int, help="issue の番号")
-    parser.add_argument("--dry-run", action="store_true", help="投稿せずに整形の結果を出す")
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("design", help="調査設計の JSON ファイル")
+    parser.add_argument("--dry-run", action="store_true", help="旧形式の確認用。常に標準出力のみ")
     args = parser.parse_args(argv)
 
     try:
         with open(args.design, encoding="utf-8") as f:
             design = json.load(f)
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         print(f"デザインの JSON を読めない: {e}", file=sys.stderr)
         return 2
 
     missing = find_missing(design)
     if missing:
-        print("必須の項目が欠けているので投稿しない:", file=sys.stderr)
+        print("必須の項目が欠けている:", file=sys.stderr)
         for m in missing:
             print(f"  - {m}", file=sys.stderr)
         return 1
 
-    body = render(design)
-    if args.dry_run:
-        sys.stdout.write(body)
-        return 0
-
-    # gh は一般の失敗を 1 で返すので、そのまま返すと欠けの 1 と区別できない。投稿の失敗は 3 に揃える。
-    try:
-        result = run(
-            ["gh", "issue", "comment", str(args.issue), "--repo", args.repo, "--body-file", "-"],
-            input=body,
-            text=True,
-        )
-    except OSError as e:
-        print(f"投稿に失敗した（gh を起動できない）: {e}", file=sys.stderr)
-        return 3
-    if result.returncode != 0:
-        print(
-            f"投稿に失敗した（gh の終了コード {result.returncode}）。gh の出力を見て、"
-            "issue の番号、リポジトリ、認証を確かめる。",
-            file=sys.stderr,
-        )
-        return 3
+    sys.stdout.write(render(design))
     return 0
 
 

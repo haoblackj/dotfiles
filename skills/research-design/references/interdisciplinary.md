@@ -2,7 +2,7 @@
 
 ## いつ読むか
 
-手順の5で、一つの問いが複数の分野の研究対象にまたがるときに読む。
+一つの問いが複数の分野の研究対象にまたがるときに読む。
 一つの分野で足りる問いでは読まない。
 
 ## 設計の型
@@ -18,7 +18,7 @@ Repko と Szostak の学際研究の手順（10段階）のうち、次の3つ�
 関係しうる分野とは、問題や問いにかかわる現象を、少なくとも一つ研究対象に含む分野である（定義の後半は未確認。下の出典）。
 問いを構成する現象に分け、現象ごとに、それを研究対象にしている分野を並べる。
 
-この下調べは、`researcher` サブエージェントを haiku で走らせて頼む。
+下調べは単独で進められる。委任するときは共有の許可を確かめ、役割に合う担当を選ぶ。
 問いの本文は渡さない。問いを渡すと、分野の候補を並べる代わりに答えを探しに行きやすい（このスキルの設計上の判断）。
 指示の型:
 
@@ -37,14 +37,14 @@ Repko と Szostak の学際研究の手順（10段階）のうち、次の3つ�
 - その分野は、その問題を説明する理論を一つ以上生み出しているか。
 
 最も関係する分野は、しばしば3つか4つで、問題に最も直接つながり、最も重要な研究を生み、最も有力な理論を出している分野である。
-絞った分野ごとに、3つの問いへの答えを `disciplines[].reason` に書く。
+候補を絞る根拠に使う。分野の数は固定しない。
 
 ### 対立の扱いを決める
 
-分野どうしで洞察が対立したときの扱いを、承認の前に `conflict_handling` に書く。
+分野間で結果が対立したとき、違いをどう確かめるか考えておく。
 共通の土台とは、対立する分野の洞察や理論の間にあって、統合を可能にする共有の基盤である。
 Repko は、洞察が対立するときに共通の土台を作る道を3つ挙げる。洞察が拠る理論の対立を調停する、概念の対立を調停する、洞察の下にある前提の対立を調停する。
-デザインでは、対立が出たときにどの道を試すかと、調停できなかったときに対立をそのまま報告することを書く。
+対立が残るときはそのまま報告する。
 
 統合の位置づけそのものは、学際研究の論者の間でまだ争われている。
 この手順を唯一の正解として扱わず、対立を隠さずに並べる道具として使う。
@@ -52,7 +52,7 @@ Repko は、洞察が対立するときに共通の土台を作る道を3つ挙�
 ## 何を証拠と数えるか
 
 分野を選ぶ根拠は、その分野がその現象を研究対象にしていることを示す資料（分野の教科書、学会の扱う主題、その現象を扱った研究の存在）である。
-問いへの答えになる証拠は、この段では集めない。各問いの種類の参照ファイルに従い、承認の後に集める。
+証拠は調査まで依頼された場合に、問いの種類に沿って集める。
 
 ## 判定の仕方
 
@@ -67,4 +67,4 @@ Repko は、洞察が対立するときに共通の土台を作る道を3つ挙�
 - 3つの問いと「しばしば3つか4つ」: 同書第3版（2017）第4章の抜粋（教員の個人サイトに置かれた教材で、出版社の配布ではない）: https://www.laurenrbeck.com/uploads/1/7/7/3/17738351/repko-and-szostak-chapter-3-and-4-excerpts-b-1.pdf 。照合済み（2026-10-09）: "The most relevant disciplines are those disciplines, often three or four, that are most directly connected to the problem, have produced the most important research on it, and have advanced the most compelling theories to explain it."、"Is the problem a natural focus for the discipline's perspective? Is it (or key components of it) a part of the subject matter of the discipline?"、"Has it produced a body of research (i.e., insights and supporting evidence) on the problem of such significance that it cannot be ignored?"、"Has it generated one or more theories to explain the problem?"
 - 共通の土台の定義: 同書第4版、第1章の見本: https://cmn-cdn-001.sagepub.com/books/titles/271311/att_sb1_109112.pdf 。照合済み（2026-10-09）: "Common ground is the shared basis that exists between conflicting disciplinary insights or theories and makes integration possible"。
 - 共通の土台を作る3つの道と、統合の位置づけが争われていること: Repko, A. F. (2007). Integrating interdisciplinarity. Issues in Integrative Studies, 25, 1–31: https://interdisciplinarystudies.org/wp-content/issues/vol25_2007/03_Vol_25_pp_1_31.pdf 。照合済み（2026-10-09）: "There are three ways to create common ground when insights conflict. The first and most direct way is to reconcile conflicts between the theories advanced by the insights (i.e., if the insights are theory-based). The second way is to reconcile conflicts between the concepts. The third way is to reconcile conflicts between assumptions that underlie the insights"、"Integrationists substantially agree that creating common ground is essential to achieving integration"、要旨 "With the role of integration within theories of interdisciplinarity still contested, definitional and methodological questions persist"。
-- 下調べを haiku に頼むことと、その指示の型は、このスキルの設計上の判断（spec の担い手と費用）で、上の出典の主張ではない。
+- 下調べの指示の型は、このスキルで採用した手順である。

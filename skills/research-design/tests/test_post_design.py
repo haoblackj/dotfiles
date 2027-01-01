@@ -12,7 +12,6 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "post_design.py"
 spec = importlib.util.spec_from_file_location("post_design", SCRIPT)
@@ -49,7 +48,7 @@ EXPECTED = """## リサーチデザイン
 
 S
 
-#### Claude の推測
+#### 設計者の推測
 
 I
 
@@ -104,16 +103,6 @@ C
 """
 
 
-class FakeRun:
-    def __init__(self, returncode=0):
-        self.calls = []
-        self.returncode = returncode
-
-    def __call__(self, cmd, **kwargs):
-        self.calls.append((cmd, kwargs))
-        return SimpleNamespace(returncode=self.returncode)
-
-
 class PostDesignTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -128,23 +117,29 @@ class PostDesignTest(unittest.TestCase):
                 json.dump(design, f, ensure_ascii=False)
         return path
 
-    def _main(self, design, *extra, run=None):
-        run = run or FakeRun()
+    def _main(self, design, *extra):
         out, err = io.StringIO(), io.StringIO()
-        argv = [self._write(design), "--repo", "o/r", "--issue", "7", *extra]
+        argv = [self._write(design), *extra]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = mod.main(argv, run=run)
-        return code, run, out.getvalue(), err.getvalue()
+            code = mod.main(argv)
+        return code, out.getvalue(), err.getvalue()
 
-    def test_complete_design_is_posted_once_as_rendered(self):
-        code, run, _, _ = self._main(_design())
+    def test_complete_design_is_local(self):
+        code, out, _ = self._main(_design())
         self.assertEqual(code, 0)
-        self.assertEqual(len(run.calls), 1)
-        cmd, kwargs = run.calls[0]
-        self.assertEqual(
-            cmd, ["gh", "issue", "comment", "7", "--repo", "o/r", "--body-file", "-"]
-        )
-        self.assertEqual(kwargs["input"], EXPECTED)
+        self.assertEqual(out, EXPECTED)
+
+    def test_invalid_encoding(self):
+        p = Path(self.tmp.name) / "invalid.json"
+        p.write_bytes(bytes([255]))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(mod.main([str(p)]), 2)
+
+    def test_posting_arguments_rejected(self):
+        for extra in (("--repo", "o/r", "--issue", "7"), ("--post",), ("--p",)):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit) as exit:
+                self._main(_design(), *extra)
+            self.assertEqual(exit.exception.code, 2)
 
     def test_render_has_the_fixed_shape(self):
         self.assertEqual(mod.render(_design()), EXPECTED)
@@ -152,9 +147,8 @@ class PostDesignTest(unittest.TestCase):
     def test_missing_decision_impact_stops_without_posting(self):
         d = _design()
         del d["questions"][0]["decision_impact"]
-        code, run, _, err = self._main(d)
+        code, _, err = self._main(d)
         self.assertEqual(code, 1)
-        self.assertEqual(run.calls, [])
         self.assertIn("questions[0].decision_impact", err)
 
     def test_every_missing_field_is_listed(self):
@@ -162,9 +156,8 @@ class PostDesignTest(unittest.TestCase):
         del d["purpose"]["stated"]
         del d["cost_estimate"]
         del d["questions"][0]["brief"]
-        code, run, _, err = self._main(d)
+        code, _, err = self._main(d)
         self.assertEqual(code, 1)
-        self.assertEqual(run.calls, [])
         for path in ("purpose.stated", "cost_estimate", "questions[0].brief"):
             self.assertIn(path, err)
 
@@ -216,9 +209,8 @@ class PostDesignTest(unittest.TestCase):
         # 種類の値が参照ファイルの名前に無くても止めない。中身の判定はスクリプトの責任外。
         d = _design()
         d["questions"][0]["type"] = "どれにも当てはまらない独自の種類"
-        code, run, _, _ = self._main(d)
+        code, _, _ = self._main(d)
         self.assertEqual(code, 0)
-        self.assertEqual(len(run.calls), 1)
 
     def test_multiline_values_keep_their_lines(self):
         d = _design()
@@ -249,37 +241,18 @@ class PostDesignTest(unittest.TestCase):
         self.assertIn("<summary>Q2 の指示書</summary>", body)
 
     def test_dry_run_prints_without_posting(self):
-        code, run, out, _ = self._main(_design(), "--dry-run")
+        code, out, _ = self._main(_design(), "--dry-run")
         self.assertEqual(code, 0)
-        self.assertEqual(run.calls, [])
         self.assertEqual(out, EXPECTED)
 
     def test_unreadable_json_exits_2_without_posting(self):
-        code, run, _, err = self._main("{not json")
+        code, _, err = self._main("{not json")
         self.assertEqual(code, 2)
-        self.assertEqual(run.calls, [])
         self.assertIn("読めない", err)
 
     def test_non_object_top_level_is_reported_as_missing(self):
-        code, run, _, _ = self._main([1, 2])
+        code, _, _ = self._main([1, 2])
         self.assertEqual(code, 1)
-        self.assertEqual(run.calls, [])
-
-    def test_gh_failure_exits_3_not_1(self):
-        # gh は一般の失敗を 1 で返す。そのまま返すと「必須の項目が欠けている」の 1 と区別できない。
-        code, _, _, err = self._main(_design(), run=FakeRun(returncode=1))
-        self.assertEqual(code, 3)
-        self.assertIn("投稿に失敗した", err)
-        self.assertIn("1", err)
-
-    def test_missing_gh_exits_3(self):
-        def no_gh(cmd, **kwargs):
-            raise FileNotFoundError("gh")
-
-        code, _, _, err = self._main(_design(), run=no_gh)
-        self.assertEqual(code, 3)
-        self.assertIn("投稿に失敗した", err)
-
 
 if __name__ == "__main__":
     unittest.main()
