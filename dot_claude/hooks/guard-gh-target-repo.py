@@ -17,15 +17,14 @@
 #     gh を中で呼ぶ ghf と gh-pr-body も、gh の呼び出しに読み替えて同じ判定に掛ける。
 #   - git push: 送り先の remote の URL を git に聞き、リーダーの持ち物でなければ止める。
 #     送る commit のメッセージに他人の issue / PR への参照があれば止める。
-#   - curl / wget の GitHub API への書き込みは、パスの持ち主で判定する（graphql は止める）。
+#   - curl / wget などで検出した GitHub API 書き込みは、本文を確認できないので止める。
 #     そのほかのプログラムが GitHub API に触れる（コマンドかスクリプトに api.github.com がある）
 #     ときは止める。
 #   - 書き込みの本文（コマンドの文字列、--body-file などのファイル、標準入力に流すファイルや
 #     ヒアドキュメント、$(cat file)）に、他人の issue / PR への参照か、リーダー以外への
 #     @メンションがあれば止める。標準入力の出どころが読めないときも止める。
-#     redirect.github.com 経由の URL は相手に参照の記録を残さないので通し、止めるときは
-#     その URL への書き換えを案内する（2026-11-03）。
-#   - GitHub 用の MCP ツールは、書き込みの owner と本文で同じ判定をする。
+#   - 通常の GitHub MCP の変更は対象名と項目を絞り、owner と本文を調べる。
+#     Codex の GitHub コネクタでは確認済みの照会名だけを通す。
 
 import json
 import os
@@ -115,27 +114,62 @@ API_VALUE_OPTS = {'-f', '-F', '--field', '--raw-field', '--input', '-X', '--meth
 BODY_FILE_OPTS = {'--body-file', '-F', '--notes-file', '--input'}
 STDIN_FRIENDLY = {'cat', 'echo', 'printf', 'jq', 'sed', 'head', 'tail', 'tr', 'envsubst', 'tee'}
 WRITE_METHODS = {'POST', 'PATCH', 'PUT', 'DELETE'}
-MCP_WRITE_WORDS = ('create', 'update', 'add', 'delete', 'remove', 'merge', 'push', 'comment',
-                   'fork', 'edit', 'close', 'reopen', 'assign', 'request', 'submit', 'write',
-                   'mark', 'dismiss', 'lock', 'set')
+MCP_READS = {
+    'actions_get', 'actions_list', 'get_code_quality_finding', 'get_code_scanning_alert',
+    'get_commit', 'get_copilot_space', 'get_dependabot_alert', 'get_discussion',
+    'get_discussion_comments', 'get_file_blame', 'get_file_contents', 'get_gist',
+    'get_global_security_advisory', 'get_issue', 'get_issue_comments', 'get_job_logs', 'get_label',
+    'get_latest_release', 'get_me', 'get_notification_details', 'get_pull_request',
+    'get_pull_request_comments', 'get_pull_request_files', 'get_pull_request_reviews',
+    'get_pull_request_status', 'get_release_by_tag', 'get_repository_tree',
+    'get_secret_scanning_alert', 'get_tag', 'get_team_members', 'get_teams',
+    'github_support_docs_search', 'issue_read', 'list_branches', 'list_code_quality_findings',
+    'list_code_scanning_alerts', 'list_commits', 'list_copilot_spaces', 'list_dependabot_alerts',
+    'list_discussion_categories', 'list_discussions', 'list_gists',
+    'list_global_security_advisories', 'list_issue_fields', 'list_issue_types', 'list_issues',
+    'list_label', 'list_notifications', 'list_org_repository_security_advisories',
+    'list_pull_requests', 'list_releases', 'list_repository_collaborators',
+    'list_repository_security_advisories', 'list_secret_scanning_alerts',
+    'list_starred_repositories', 'list_tags', 'projects_get', 'projects_list', 'pull_request_read',
+    'repository_ruleset_read', 'search_code', 'search_commits', 'search_issues', 'search_orgs',
+    'search_repositories', 'search_users', 'ui_get',
+}
+MCP_WRITES = {'create_issue', 'update_issue', 'issue_write', 'add_issue_comment',
+              'create_pull_request', 'update_pull_request'}
+MCP_FIELDS = {'owner', 'repo', 'repository', 'title', 'body', 'method', 'issue_number',
+              'pullNumber', 'pull_number', 'labels', 'state', 'head', 'base', 'draft'}
 
-RULE = '外部のリポジトリへの起票、コメント、言及は、リーダーの指示で当面すべて禁止です（2026-11-02）。'
-RETRY_LIMIT = ('\n同じ書き込みをこのフックに 2 回止められたら、書き方を変えて通そうとせず、投稿先と本文を'
-               '示してリーダーに明示的な許可を求めてください。')
+CODEX_GITHUB = 'mcp__codex_apps__github_'
+CODEX_READS = {
+    'compare_commits', 'download_user_content', 'download_workflow_artifact', 'fetch',
+    'fetch_blob', 'fetch_commit', 'fetch_commit_workflow_runs', 'fetch_file', 'fetch_issue',
+    'fetch_issue_comments', 'fetch_pr', 'fetch_pr_comments', 'fetch_pr_file_patch',
+    'fetch_pr_patch', 'fetch_workflow_job_logs', 'fetch_workflow_job_steps',
+    'fetch_workflow_run_artifacts', 'fetch_workflow_run_jobs', 'get_commit_combined_status',
+    'get_issue_comment_reactions', 'get_pr_diff', 'get_pr_info', 'get_pr_reactions',
+    'get_pr_review_comment_reactions', 'get_profile', 'get_repo',
+    'get_repo_collaborator_permission', 'get_user_login', 'get_users_recent_prs_in_repo',
+    'list_installations', 'list_installed_accounts', 'list_pr_changed_filenames',
+    'list_pull_request_review_threads', 'list_pull_request_reviews', 'list_recent_issues',
+    'list_repositories', 'list_repositories_by_affiliation', 'list_repositories_by_installation',
+    'list_user_org_memberships', 'list_user_orgs', 'search', 'search_branches', 'search_commits',
+    'search_installed_repositories_streaming', 'search_installed_repositories_v2', 'search_issues',
+    'search_prs', 'search_repositories',
+}
+
+RULE = '本人所有外への書込み、他者へのメンション、相手に記録が残る参照・紐付けは禁止です。'
+STOP = '拒否を迂回せず、同じ操作が2回拒否されたら再試行を止めてください。本人に例外許可や手動投稿を求めず、誤検出の疑いは統括が確認し、無関係な作業は続けます。'
 REASONS = {
-    'unnamed': '投稿先のリポジトリを確かめられません（{detail}）。-R owner/repo（gh api なら '
-               'repos/owner/repo/... のパス）で投稿先を名指ししてください。',
-    'foreign': '書き込み先がリーダーの所有するリポジトリではありません（{detail}）。' + RULE +
-               ' 必要なら本文を示して、リーダーに手で投稿してもらってください。',
-    'reference': '本文に、リーダーが所有していないリポジトリの issue / PR への参照があります（{detail}）。'
-                 '相手の issue に参照の記録が残り、書き換えても消えません。リンクが要るなら、矢印の'
-                 '先の redirect.github.com の URL に書き換えてください（相手に記録が残りません。'
-                 '短縮形の owner/repo#N は使いません）。',
-    'mention': '本文に、リーダー以外への @メンションがあります（{detail}）。相手に通知が届きます。'
-               '役割や例はバッククォートで囲んでください。' + RULE,
-    'stdin': '本文を標準入力から渡していて、その出どころを読めません（{detail}）。本文をファイルに'
-             '書き、--body-file などでファイルを渡してください。',
-    'unverified': '書き込み先を確かめられないため止めました（{detail}）。' + RULE,
+    'invalid': '検査に必要な入力を確認できません。',
+    'unnamed': '投稿先が不明です。gh では -R owner/repo または API の宛先を確認してください。',
+    'foreign': '書込み先が本人の所有先ではありません。',
+    'reference': '他者に参照記録が残り得る記載を検出しました。',
+    'mention': '他者へのメンションを検出しました。',
+    'stdin': '送信本文を確認できません。',
+    'unverified': '送信の安全を確認できません。',
+    'connector': 'この GitHub コネクタの対象は確認済みの照会に限ります。',
+    'merge': '統合時に送信する宛先とメッセージを確認できません。',
+    'notify': '担当の割当またはレビュー依頼を含む操作を保留しました。',
 }
 
 
@@ -145,9 +179,8 @@ class Deny(Exception):
         self.kind = kind
         self.detail = detail
 
-    def reason(self, command):
-        return (REASONS[self.kind].format(detail=self.detail) + RETRY_LIMIT +
-                f'\n対象: {command[:300]}')
+    def reason(self):
+        return RULE + REASONS[self.kind] + '\n' + STOP
 
 
 def owner_of(slug):
@@ -156,13 +189,17 @@ def owner_of(slug):
 
 # --- reading text ------------------------------------------------------------------------
 
-def read_text(name, cwd):
+def read_text(name, cwd, *, body=False):
     try:
         path = Path(name).expanduser()
         if not path.is_absolute():
             path = Path(cwd or Path.cwd()) / path
         with path.open('rb') as stream:
-            return stream.read(1024 * 1024).decode('utf-8', errors='replace')
+            limit = 1024 * 1024
+            data = stream.read(limit + 1 if body else limit)
+            if len(data) > limit:
+                raise Deny('stdin', '')
+            return data.decode('utf-8', errors='replace')
     except (OSError, ValueError, RuntimeError):
         return None
 
@@ -173,28 +210,15 @@ def without_code(text):
     return re.sub(r'`[^`\n]*`', ' ', text)
 
 
-def redirect_url(ref):
-    """参照を、相手に参照の記録を残さない redirect.github.com の URL に書き換える。
-    owner/repo#N は issue か PR か分からないが、/issues/N は PR なら GitHub が転送する。"""
-    if ref.startswith('http'):
-        return re.sub(r'^https?://github\.com/', 'https://redirect.github.com/', ref)
-    slug, _, number = ref.partition('#')
-    return f'https://redirect.github.com/{slug}/issues/{number}'
-
-
 def check_body(text, owners):
     """他人の issue / PR への参照と、リーダー以外への @メンションを探す。"""
-    refs = {}
     for m in REFERENCE.finditer(text):
         owner = m.group(1) or m.group(3)
         if owner not in owners:
-            refs[m.group(0)] = redirect_url(m.group(0))
-    if refs:
-        raise Deny('reference', '; '.join(f'{ref} → {url}' for ref, url in refs.items()))
-    mentions = [m.group(1) for m in MENTION.finditer(without_code(text))
-                if m.group(1) not in owners and m.group(1) not in OWN_ACCOUNTS]
-    if mentions:
-        raise Deny('mention', ', '.join('@' + m for m in dict.fromkeys(mentions)))
+            raise Deny('reference', '')
+    for m in MENTION.finditer(without_code(text)):
+        if m.group(1) not in owners and m.group(1) not in OWN_ACCOUNTS:
+            raise Deny('mention', '')
 
 
 # --- shell parsing -----------------------------------------------------------------------
@@ -283,14 +307,20 @@ def program(tokens):
 # --- gh ------------------------------------------------------------------------------------
 
 def repo_flag(args):
+    repo = None
     for i, word in enumerate(args):
         if word in ('-R', '--repo') and i + 1 < len(args):
-            return args[i + 1]
-        if word.startswith('--repo='):
-            return word.split('=', 1)[1]
-        if word.startswith('-R') and len(word) > 2:
-            return word[2:]
-    return None
+            target = args[i + 1]
+        elif word.startswith('--repo='):
+            target = word.split('=', 1)[1]
+        elif word.startswith('-R') and len(word) > 2:
+            target = word[2:]
+        else:
+            continue
+        if repo is not None:
+            raise Deny('unverified', '複数の -R')
+        repo = target
+    return repo
 
 
 def without_repo_flag(args):
@@ -415,6 +445,8 @@ def check_extension(name, rest, repo, owners):
     sub = rest[1] if len(rest) > 1 and not rest[1].startswith('-') else None
     if sub in rule['reads'] or asks_help(rest):
         return False
+    if name == 'dep' and 'merge' in rest:
+        raise Deny('merge', '')
     targets = [t for t in (repo or '').split(',') if t]
     for i, word in enumerate(rest):
         if word == '--owner' and i + 1 < len(rest):
@@ -478,6 +510,25 @@ def check_gh(args, owners, resolve_node_owner, call=True, depth=0):
             return False
     elif len(rest) < 2 or rest[1] not in WRITES.get(kind, ()):
         return False
+    if kind == 'issue' and rest[1] == 'transfer':
+        raise Deny('unverified', '')
+    if kind in ('issue', 'pr') and rest[1] in ('create', 'edit'):
+        notify = {'--reviewer', '--add-reviewer', '--assignee', '--add-assignee'}
+        if any(w.startswith(('-r', '-a')) or w.split('=', 1)[0] in notify for w in rest[2:]):
+            raise Deny('notify', '')
+    if kind == 'pr' and rest[1] == 'merge':
+        # 自動生成の題名・本文では送信内容を確認できない。取り込みの可否や先端は別に確認する。
+        flags = rest[3:-4]
+        if flags and flags[0] in ('--merge', '--squash'):
+            flags = flags[1:]
+        if not (re.fullmatch(r'[\w-]+/[\w.-]+', repo or '', re.ASCII)
+                and len(rest) >= 7 and re.fullmatch(r'[1-9][0-9]*', rest[2])
+                and (not flags or (len(flags) == 2 and flags[0] == '--match-head-commit'
+                                   and re.fullmatch(r'[0-9a-fA-F]{40}', flags[1])))
+                and rest[-4] == '--subject' and rest[-3].strip()
+                and rest[-2] == '--body-file' and rest[-1] != '-'
+                and re.fullmatch(r'[\w./-]+', rest[-1])):
+            raise Deny('merge', '')
     if any(w in ('--fill', '--fill-first', '--fill-verbose') for w in rest):
         raise Deny('unverified', '--fill は commit のメッセージを本文にする')
     if (kind, rest[1]) in REPO_OPTIONAL:
@@ -524,8 +575,8 @@ def check_git(tokens, cwd, owners):
             or (git_output(cwd, 'config', f'branch.{branch}.remote') if branch else None) \
             or 'origin'
     url = remote if re.search(r'[:/]', remote) else (
-        git_output(cwd, 'remote', 'get-url', '--push', remote))
-    if not url:
+        git_output(cwd, 'remote', 'get-url', '--push', '--all', remote))
+    if not url or len(url.splitlines()) != 1:
         raise Deny('unverified', f'git push の送り先 {remote} の URL を確かめられません')
     m = GITHUB_URL_REPO.search(url)
     if m is None:
@@ -540,7 +591,7 @@ def check_git(tokens, cwd, owners):
 
 # --- curl and other programs ---------------------------------------------------------------
 
-def check_http(tokens, owners):
+def check_http(tokens):
     urls = [t for t in tokens if 'github.com' in t and t.startswith('http')]
     api = [u for u in urls if 'api.github.com' in u or 'uploads.github.com' in u]
     if not api:
@@ -555,14 +606,8 @@ def check_http(tokens, owners):
             writes = writes or tokens[i + 1].upper() in WRITE_METHODS
         elif t.startswith(('-X', '--request=', '--method=')) and len(t) > 2:
             writes = writes or t.split('=', 1)[-1].lstrip('-X').upper() in WRITE_METHODS
-    if not writes:
-        return
-    for url in api:
-        m = API_REPO.search(url)
-        if m is None:
-            raise Deny('unverified', f'{url} はリポジトリのパスではありません')
-        if m.group(1) not in owners:
-            raise Deny('foreign', f'{m.group(1)}/{m.group(2)}')
+    if writes:
+        raise Deny('unverified', 'HTTP の本文を検査できません')
 
 
 def check_program(tokens, cwd, owners, resolve_node_owner, depth):
@@ -681,7 +726,7 @@ def analyse(command, owners, cwd, resolve_node_owner, depth=0):
                 if check_gh(args, owners, resolve_node_owner):
                     writes = True
                     for file_name in body_file_names(args):
-                        text = read_text(file_name, cwd)
+                        text = read_text(file_name, cwd, body=True)
                         if text is None:
                             raise Deny('stdin', f'{file_name} を読めません')
                         check_body(text, owners)
@@ -697,12 +742,12 @@ def analyse(command, owners, cwd, resolve_node_owner, depth=0):
                     writes = True
                     for file_name in body_file_names(args):
                         text = (stdin_text(segments, index, cwd) if file_name == '-'
-                                else read_text(file_name, cwd))
+                                else read_text(file_name, cwd, body=True))
                         if text is None:
                             raise Deny('stdin', f'{file_name} を読めません')
                         check_body(text, owners)
             elif found in HTTP_PROGRAMS:
-                check_http(without_redirects[at:], owners)
+                check_http(without_redirects[at:])
     if writes:
         check_body(command, owners)
         for text in substitution_texts(command, cwd):
@@ -714,7 +759,7 @@ def decision(command, owners, cwd=None, resolve_node_owner=resolve_node_owner_vi
     try:
         analyse(command, owners, cwd, resolve_node_owner)
     except Deny as deny:
-        return 'deny', deny.reason(command)
+        return 'deny', deny.reason()
     return None, ''
 
 
@@ -722,41 +767,73 @@ def decision(command, owners, cwd=None, resolve_node_owner=resolve_node_owner_vi
 
 def mcp_decision(tool_name, tool_input, owners):
     name = tool_name.lower()
+    if name.startswith(CODEX_GITHUB):
+        if tool_name.removeprefix(CODEX_GITHUB) in CODEX_READS:
+            return None, ''
+        return 'deny', Deny('connector', '').reason()
     if 'github' not in name:
         return None, ''
     action = name.rsplit('__', 1)[-1]
-    if not any(word in action for word in MCP_WRITE_WORDS):
+    if action in MCP_READS:
         return None, ''
     try:
+        if action not in MCP_WRITES or tool_input.keys() - MCP_FIELDS:
+            raise Deny('unverified', '')
+        if 'repo' in tool_input and 'repository' in tool_input:
+            raise Deny('unverified', '')
+        if tool_input.get('method', 'create') not in ('create', 'update'):
+            raise Deny('unverified', '')
+        if 'head' in tool_input and (not isinstance(tool_input['head'], str) or ':' in tool_input['head']):
+            raise Deny('unverified', '')
         owner = tool_input.get('owner')
-        repo = tool_input.get('repo') or tool_input.get('repository') or ''
-        if not owner and isinstance(repo, str) and '/' in repo:
+        repo = tool_input.get('repo', tool_input.get('repository'))
+        if not isinstance(repo, str) or not re.fullmatch(r'(?:[\w-]+/)?[\w.-]+', repo, re.ASCII):
+            raise Deny('unnamed', '')
+        if '/' in repo:
+            if owner is not None and owner != owner_of(repo):
+                raise Deny('unverified', '')
             owner = owner_of(repo)
-        if not owner:
+        if not isinstance(owner, str) or not owner:
             raise Deny('unnamed', f'{tool_name} の owner')
         if owner not in owners:
             raise Deny('foreign', f'{owner}/{repo}')
-        check_body(json.dumps(tool_input, ensure_ascii=False), owners)
+        # JSON 化で改行の直後の言及を見落としたり、題名と本文の引用範囲が混ざったりしないようにする。
+        metadata = tool_input.copy()
+        for key in ('title', 'body'):
+            value = metadata.pop(key, '')
+            if not isinstance(value, str):
+                raise Deny('unverified', '')
+            check_body(value, owners)
+        check_body(json.dumps(metadata, ensure_ascii=False), owners)
     except Deny as deny:
-        return 'deny', deny.reason(f'{tool_name} {json.dumps(tool_input, ensure_ascii=False)}')
+        return 'deny', deny.reason()
     return None, ''
 
 
 def main():
+    codex = sys.argv[1:] == ['--codex']
     try:
         payload = json.load(sys.stdin)
     except ValueError:
-        return
+        payload = None
     owners = {o for o in os.environ.get('GH_WRITE_OWNERS', 'haoblackj').split(',') if o}
-    tool = payload.get('tool_name') or 'Bash'
-    tool_input = payload.get('tool_input') or {}
-    if tool == 'Bash':
+    tool = payload.get('tool_name') if isinstance(payload, dict) else None
+    tool_input = payload.get('tool_input') if isinstance(payload, dict) else None
+    if not isinstance(tool, str) or not tool.strip() or not isinstance(tool_input, dict):
+        verdict, reason = 'deny', Deny('invalid', '').reason()
+    elif tool == 'Bash':
         command = tool_input.get('command')
-        if not isinstance(command, str):
-            return
-        verdict, reason = decision(command, owners, payload.get('cwd'))
+        if not isinstance(command, str) or not command.strip():
+            verdict, reason = 'deny', Deny('invalid', '').reason()
+        else:
+            verdict, reason = decision(command, owners, payload.get('cwd'))
+    elif codex and not tool.startswith(CODEX_GITHUB):
+        verdict, reason = 'deny', Deny('connector', '').reason()
     else:
         verdict, reason = mcp_decision(tool, tool_input, owners)
+    if codex and not verdict:
+        # 登録側は異常終了・空出力・他の応答をすべて拒否する。
+        print('checked')
     if verdict:
         print(json.dumps({'hookSpecificOutput': {
             'hookEventName': 'PreToolUse',

@@ -1,0 +1,10 @@
+{
+  "matcher": "^Bash$|^mcp__.*[Gg][Ii][Tt][Hh][Uu][Bb].*$",
+  "hooks": [
+    {
+      "type": "command",
+      "command": "if result=$(/usr/bin/timeout -k 1 25 /usr/bin/python3 -I -B \"$HOME/.claude/hooks/guard-gh-target-repo.py\" --codex 2>/dev/null) && [ \"$result\" = checked ]; then exit 0; fi; printf '%s\\n' 'GitHub の検査で操作を保留しました。本人所有外への書込み、他者へのメンション、相手に記録が残る参照・紐付けは禁止です。迂回せず、同じ操作が2回拒否されたら再試行を止めてください。誤検出は統括が確認し、本人に例外許可や手動投稿を求めません。' >&2; exit 2",
+      "timeout": 30
+    }
+  ]
+}

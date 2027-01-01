@@ -163,7 +163,7 @@ def test_known_extensions(aliases):
     assert decide('gh dep') == 'deny'
     assert decide('gh dep approve --group g') == 'deny'
     assert decide('gh dep merge --group g -R haoblackj/a,someone/b') == 'deny'
-    assert decide('gh dep merge --group g -R haoblackj/a,haoblackj/b') is None
+    assert decide('gh dep merge --group g -R haoblackj/a,haoblackj/b') == 'deny'
     assert decide('gh dep approve --group g --owner haoblackj') is None
 
 
@@ -303,14 +303,14 @@ def test_redirect_links_to_other_owners_pass():
                   '"see https://redirect.github.com/someone/example-fork/issues/4"') is None
 
 
-def test_url_reference_denial_suggests_redirect():
+def test_denial_does_not_republish_a_live_reference():
     _, reason = guard.decision('gh issue comment 2 -R haoblackj/r --body '
                                '"see https://github.com/someone/example-fork/issues/4"',
                                owners=OWN, resolve_node_owner=resolve)
-    assert 'https://redirect.github.com/someone/example-fork/issues/4' in reason
+    assert '参照' in reason and 'someone/example-fork' not in reason
     _, reason = guard.decision('gh issue comment 2 -R haoblackj/r --body "see someone/example-fork#4"',
                                owners=OWN, resolve_node_owner=resolve)
-    assert 'https://redirect.github.com/someone/example-fork/issues/4' in reason
+    assert '参照' in reason and 'someone/example-fork' not in reason
 
 
 def test_own_and_bare_references_pass():
@@ -408,7 +408,8 @@ def test_push_with_unresolvable_remote_is_denied(repo):
 
 def test_curl_writes_to_github_are_checked():
     assert decide('curl -X POST https://api.github.com/repos/someone/r/issues -d @b.json') == 'deny'
-    assert decide('curl -X POST https://api.github.com/repos/haoblackj/r/issues -d @b.json') is None
+    # 直接 HTTP は本人所有先でも送信本文を確認できない。
+    assert decide('curl -X POST https://api.github.com/repos/haoblackj/r/issues -d @b.json') == 'deny'
     assert decide('curl -d x https://api.github.com/graphql') == 'deny'
     assert decide('curl https://api.github.com/repos/someone/r/issues/4') is None
 
@@ -440,7 +441,7 @@ def test_mcp_github_writes_need_own_owner():
 
 def run_hook(payload):
     out = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload),
-                         capture_output=True, text=True,
+                         capture_output=True, text=True, check=True,
                          env={'GH_WRITE_OWNERS': 'haoblackj', 'PATH': '/usr/bin:/bin'})
     return json.loads(out.stdout)['hookSpecificOutput'] if out.stdout.strip() else None
 
@@ -449,10 +450,171 @@ def test_hook_emits_permission_decision():
     result = run_hook({'tool_name': 'Bash', 'tool_input': {'command': 'gh issue create --title t'}})
     assert result['permissionDecision'] == 'deny'
     assert '-R' in result['permissionDecisionReason']
-    assert '2 回止められたら' in result['permissionDecisionReason']
+    assert '統括' in result['permissionDecisionReason']
 
 
 def test_hook_handles_mcp_payloads():
     result = run_hook({'tool_name': 'mcp__github__create_issue',
                        'tool_input': {'owner': 'someone', 'repo': 'r', 'title': 't'}})
     assert result['permissionDecision'] == 'deny'
+
+
+@pytest.mark.parametrize('payload', [None, [], {}, {'tool_input': {'command': 'echo test'}}, {'tool_name': 'Bash', 'tool_input': {}},
+                                     {'tool_name': 'mcp__github__create_issue', 'tool_input': []}])
+def test_incomplete_request_is_held(payload):
+    assert run_hook(payload)['permissionDecision'] == 'deny'
+
+
+def test_denial_never_requests_permission_or_echoes_the_whole_command():
+    sample = 'LOCAL_SYNTHETIC_TAG'
+    result = run_hook({'tool_name': 'Bash', 'tool_input': {
+        'command': 'gh issue create -R other/example --title ' + sample}})
+    assert result['permissionDecision'] == 'deny'
+    reason = result['permissionDecisionReason']
+    assert sample not in reason and '許可を求め' not in reason and '手で投稿' not in reason
+    assert '禁止' in reason and '統括' in reason
+
+
+@pytest.mark.parametrize('kind', guard.REASONS)
+def test_no_approval_exception_or_retry_by_circumvention(kind):
+    reason = guard.Deny(kind, 'LOCAL_SYNTHETIC_TAG').reason()
+    assert 'LOCAL_SYNTHETIC_TAG' not in reason
+    assert '本人所有外' in reason and 'メンション' in reason and '記録が残る参照' in reason
+    assert '迂回せず' in reason and '2回拒否されたら再試行を止め' in reason
+    assert '統括' in reason and '例外許可や手動投稿を求めず' in reason
+    assert '許可を求めて' not in reason and '手で投稿' not in reason
+
+
+@pytest.mark.parametrize('action, args', [
+    ('fetch_issue_comments', {'issue_number': 1}),
+    ('list_pull_request_reviews', {'pr_number': 1}),
+    ('fetch_commit_workflow_runs', {'commit_sha': 'a' * 40}),
+    ('fetch_workflow_job_logs', {'job_id': 1}),
+])
+def test_codex_known_reads_do_not_trigger_write_check(action, args):
+    assert run_hook({'tool_name': 'mcp__codex_apps__github_' + action,
+                     'tool_input': {'repo_full_name': 'haoblackj/r', **args}}) is None
+
+
+@pytest.mark.parametrize('action, args', [
+    ('label_pr', {'repository_full_name': 'someone/r', 'pr_number': 1, 'label': 'x'}),
+    ('rerun_workflow_job', {'repo_full_name': 'someone/r', 'job_id': 1}),
+    ('merge_pull_request', {'repository_full_name': 'haoblackj/r', 'pr_number': 1}),
+    ('fetch_new_action', {}),
+])
+def test_codex_connector_holds_changes_and_unknown_tools(action, args):
+    result = run_hook({'tool_name': 'mcp__codex_apps__github_' + action, 'tool_input': args})
+    assert result['permissionDecision'] == 'deny'
+
+
+@pytest.mark.parametrize('owner,repo', [([], 'r'), (['x'], 'r'), ('haoblackj', 'other/r'),
+                                        ('haoblackj', ''), ('haoblackj', [])])
+def test_mcp_write_requires_consistent_target(owner, repo):
+    result = run_hook({'tool_name': 'mcp__github__create_issue',
+                       'tool_input': {'owner': owner, 'repo': repo, 'title': 't'}})
+    assert result['permissionDecision'] == 'deny'
+
+
+def test_missing_command_after_bridge_translation_is_held():
+    assert run_hook({'tool_name': 'Bash', 'tool_input': {'command': ''}})['permissionDecision'] == 'deny'
+
+
+def test_two_push_urls_require_review(repo):
+    for url in ('https://github.com/haoblackj/r', 'https://github.com/other/r'):
+        git(repo, 'remote', 'set-url', '--add', '--push', 'origin', url)
+    assert decide('git push origin main', cwd=str(repo)) == 'deny'
+
+
+def test_ambiguous_repo_flags_in_one_gh_write_are_held():
+    assert decide('gh issue create -R haoblackj/r --repo=other/r --title t --body b') == 'deny'
+
+
+@pytest.mark.parametrize('tool,args,checked', [
+    ('Bash', {'command': 'gh run view 1 -R haoblackj/r'}, True),
+    ('Bash', {'command': 'gh issue create -R someone/r'}, False),
+    ('mcp__codex_apps__github_fetch_issue_comments', {'repo_full_name': 'haoblackj/r', 'issue_number': 1}, True),
+    ('mcp__github__create_issue', {'owner': 'haoblackj', 'repo': 'r', 'title': 't'}, False),
+])
+def test_codex_only_signals_completed_checks(tool, args, checked):
+    payload = json.dumps({'tool_name': tool, 'tool_input': args})
+    proc = subprocess.run([sys.executable, str(HOOK), '--codex'], input=payload,
+                          capture_output=True, text=True, check=True, env={'PATH': '/usr/bin:/bin'})
+    assert (proc.stdout == 'checked\n') is checked
+
+
+def test_merge_message_checks_do_not_choose_a_strategy(tmp_path):
+    body = tmp_path / 'message.md'
+    body.write_text('ordinary update')
+    merge = 'gh pr merge 4 -R haoblackj/example --squash'
+    head = ' --match-head-commit ' + 'a' * 40
+    message = f" --subject 'topic' --body-file {body}"
+    command = merge + head + message
+    assert decide(command) is None
+    assert decide(command.replace('haoblackj/example', 'haoblackj')) == 'deny'
+    assert decide(command.replace('--squash', '--merge')) is None
+    assert decide(merge + message) is None
+    assert decide(merge + head) == 'deny'
+    assert decide(command.replace('topic', 'see other/r#2')) == 'deny'
+    for text in ('cc @other', 'see other/r#2', 'x' * (1024 * 1024) + ' @other'):
+        body.write_text(text)
+        assert decide(command) == 'deny'
+
+
+@pytest.mark.parametrize('args', ['create -r other', 'create --reviewer=other',
+                                  'edit 4 --add-reviewer other'])
+def test_hold_explicit_reviewer_notifications(args):
+    assert decide(f'gh pr {args} -R haoblackj/r') == 'deny'
+
+
+@pytest.mark.parametrize('args', ['issue transfer 1 other/r', 'issue create -a other',
+                                  'issue edit 1 --add-assignee=other', 'pr create --assignee other',
+                                  'pr edit 1 --add-assignee other'])
+def test_hold_transfers_and_assignments(args):
+    assert decide(f'gh {args} -R haoblackj/r') == 'deny'
+
+
+@pytest.mark.parametrize('action,args', [
+    ('create_issue', {'title': 't', 'assignees': ['other']}),
+    ('add_issue_comment', {'body': 't', 'repository': 'other/r'}),
+    ('issue_write', {'method': 'create', 'title': 't', 'duplicate_of': 2}),
+    ('update_pull_request', {'reviewers': ['other']}),
+    ('merge_pull_request', {'pullNumber': 1}),
+    ('sub_issue_write', {'sub_issue_id': 10}),
+    ('rerun_workflow_job', {'job_id': 1}),
+    ('new_operation', {}),
+    ('get_or_create_issue', {'title': 't'}),
+    ('create_pull_request', {'head': 'other:topic', 'base': 'main'}),
+])
+def test_github_mcp_holds_unsupported_writes(action, args):
+    assert guard.mcp_decision('mcp__github__' + action,
+                              {'owner': 'haoblackj', 'repo': 'r', **args}, OWN)[0] == 'deny'
+
+
+def test_supported_mcp_and_unrelated_tools_are_not_held():
+    own = {'owner': 'haoblackj', 'repo': 'r'}
+    assert guard.mcp_decision('mcp__github__add_issue_comment',
+                              {**own, 'issue_number': 1, 'body': 'b'}, OWN)[0] is None
+    assert guard.mcp_decision('mcp__github__issue_write',
+                              {**own, 'method': 'create', 'title': 't'}, OWN)[0] is None
+    assert guard.mcp_decision('mcp__notes__update', {'title': 't'}, OWN)[0] is None
+
+
+@pytest.mark.parametrize('fields', [
+    {'body': 'first\n@other'}, {'body': 'first\nother/example#1'},
+    {'title': 'first\n@other'}, {'title': 'first\nother/example#1'},
+    {'body': ['not a string']}, {'title': None},
+    {'title': 'prefix `', 'body': '@other`'},
+])
+def test_mcp_text_fields_checked_separately(fields):
+    own = {'owner': 'haoblackj', 'repo': 'r', 'title': 't', **fields}
+    assert guard.mcp_decision('mcp__github__create_issue', own, OWN)[0] == 'deny'
+
+
+def test_mcp_multiline_plain_text_passes():
+    own = {'owner': 'haoblackj', 'repo': 'r', 'title': '変更', 'body': '結果\n確認済み'}
+    assert guard.mcp_decision('mcp__github__create_issue', own, OWN)[0] is None
+
+
+def test_mcp_multiline_own_reference_passes():
+    data = {'owner': 'haoblackj', 'repo': 'r', 'title': 't', 'body': 'Refs\nhaoblackj/example#1'}
+    assert guard.mcp_decision('mcp__github__create_issue', data, OWN)[0] is None
