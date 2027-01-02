@@ -1,0 +1,31 @@
+{{- if eq .chezmoi.os "windows" }}
+@echo off
+setlocal EnableExtensions
+
+{{- if eq .location "home" }}
+where komorebic.exe >nul 2>nul
+if not errorlevel 1 (
+    where pwsh.exe >nul 2>nul
+    if not errorlevel 1 (
+        powershell.exe -NoProfile -Command "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\komorebi.lnk'); $s.TargetPath = (Get-Command pwsh.exe).Source; $s.Arguments = '-WindowStyle Hidden -Command komorebic.exe start --whkd'; $s.Save()"
+    ) else (
+        powershell.exe -NoProfile -Command "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\komorebi.lnk'); $s.TargetPath = (Get-Command powershell.exe).Source; $s.Arguments = '-WindowStyle Hidden -Command komorebic.exe start --whkd'; $s.Save()"
+    )
+)
+
+if exist "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\zebar.lnk" (
+    del /q "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\zebar.lnk"
+)
+
+if exist "%LOCALAPPDATA%\Programs\komorebi-wpf-bar\KomorebiWpfBar.exe" (
+    powershell.exe -NoProfile -Command "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\komorebi-wpf-bar.lnk'); $s.TargetPath = '%LOCALAPPDATA%\Programs\komorebi-wpf-bar\KomorebiWpfBar.exe'; $s.WorkingDirectory = '%LOCALAPPDATA%\Programs\komorebi-wpf-bar'; $s.Save()"
+)
+{{- else }}
+where zebar.exe >nul 2>nul
+if not errorlevel 1 (
+    powershell.exe -NoProfile -Command "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\zebar.lnk'); $s.TargetPath = '%USERPROFILE%\scoop\shims\zebar.exe'; $s.Arguments = 'startup'; $s.WorkingDirectory = '%USERPROFILE%\scoop\shims'; $s.Save()"
+)
+{{- end }}
+
+exit /b 0
+{{- end }}
