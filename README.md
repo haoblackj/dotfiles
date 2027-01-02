@@ -255,7 +255,9 @@ Windows では `.chezmoiignore` が `~/.codex` を対象外にし、クラウド
 
 ### ソースとターゲットの往復
 
-`dot_claude/` 配下を Claude Code の Write/Edit で編集すると、PostToolUse hook `chezmoi-auto-apply.sh` が `chezmoi apply ~/.claude/` を走らせる。
+`dot_claude/` 配下を Claude Code の Write/Edit で編集すると、PostToolUse フック `chezmoi-auto-apply.sh` が編集したファイルだけを反映する。
+配布先は chezmoi の `status --source-path` で調べる。必要な新規フォルダだけを作成し、既存の親の権限や、ほかのファイルの変更には触れない。
+反映先も変わっている、既存ファイルの適用履歴がない、削除になる、反映に失敗した、といった場合は担当に保留を知らせる。担当が差分を照合し、対象だけを反映する。
 逆に `~/.claude/` 側の管理ファイルを直接編集すると、同じ hook が `chezmoi re-add` を促す。
 
 `~/.claude/settings.json` だけは例外で、ソースの `linked/claude/settings.json` への symlink として配る（chezmoi 公式ガイド「外部から書き換えられる設定ファイル」の型）。

@@ -1,0 +1,15 @@
+{
+  "matcher": "^Bash$",
+  "hooks": [
+    {
+      "type": "command",
+      "timeout": 10,
+      "command": "if out=$(/usr/bin/timeout -k 1 8 /usr/bin/python3 -I -B -c 'import runpy,sys; print(\"checked\") if runpy.run_path(sys.argv[1])[\"check\"](sys.argv[2]) is True else sys.exit(2)' \"$HOME/.claude/hooks/pretool.py\" git) && [ \"$out\" = checked ]; then exit 0; fi; echo '履歴の破棄または検査異常です。変更を残せる手順を確認してください。' >&2; exit 2"
+    },
+    {
+      "type": "command",
+      "timeout": 10,
+      "command": "if out=$(/usr/bin/timeout -k 1 8 /usr/bin/python3 -I -B -c 'import runpy,sys; print(\"checked\") if runpy.run_path(sys.argv[1])[\"check\"](sys.argv[2]) is True else sys.exit(2)' \"$HOME/.claude/hooks/pretool.py\" trash) && [ \"$out\" = checked ]; then exit 0; fi; echo '削除または検査異常です。退避には trash-put を使ってください。' >&2; exit 2"
+    }
+  ]
+}

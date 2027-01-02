@@ -212,7 +212,7 @@ def bridge(opts) -> None:
         name = claude_payload["tool_name"]
         if opts.checked == "image" and name.startswith("mcp__") and not name.startswith("mcp__comfyui__"):
             emit({})  # 関係のない MCP は画像の検査対象外
-        if opts.checked == "trash" and name != "Bash":
+        if opts.checked in ("trash", "git") and name != "Bash":
             raise BridgeError("対象が違います")
         if opts.checked == "image":
             cwd = agy_payload.get("cwd")
@@ -268,7 +268,7 @@ def bridge(opts) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--fail-closed", action="store_true")
-    parser.add_argument("--checked", choices=("trash", "image"))
+    parser.add_argument("--checked", choices=("trash", "git", "image"))
     parser.add_argument("--allow-if-missing", action="store_true")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     parser.add_argument("target")

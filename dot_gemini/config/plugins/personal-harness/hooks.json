@@ -16,6 +16,11 @@
           },
           {
             "type": "command",
+            "timeout": 10,
+            "command": "if result=$(/usr/bin/timeout -k 0.3 8 /usr/bin/python3 -I -B \"$HOME/.gemini/config/plugins/personal-harness/scripts/agy-hook-bridge.py\" --fail-closed --checked git --timeout 7 ~/.claude/hooks/guard-destructive-git.sh) && [ \"$result\" = '{}' ]; then printf '%s\\n' '{}'; else printf '%s\\n' '{\"decision\":\"deny\",\"reason\":\"履歴の破棄または検査異常のため実行を止めました。\"}'; fi"
+          },
+          {
+            "type": "command",
             "command": "python3 ./scripts/agy-hook-bridge.py --fail-closed --timeout 25 ~/.claude/hooks/guard-gh-target-repo.py",
             "timeout": 30
           },
